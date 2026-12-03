@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import time
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +15,7 @@ from ras.core.audio.decode import decode_audio, normalise_level
 from ras.core.score.reference import load_reference
 from ras.types import PerfNote
 
+from .chroma import ChromaConfig, audio_chroma, find_songs, reference_chroma, windows
 from .find import SegmentConfig, SongModel, find_clips, song_model
 
 AUDIO_EXTS = {".m4a", ".mp3", ".wav", ".flac", ".aac", ".ogg", ".mp4", ".webm", ".mov"}
@@ -36,6 +38,15 @@ def student_id(folder_name: str, keep_names: bool = False) -> str:
 def load_songs(sources: list[Path] | Path, cfg: SegmentConfig | None = None) -> list[SongModel]:
     """Song models from a folder of MXL/MIDI files (file name = song id) or from `id=path` pairs."""
     cfg = cfg or SegmentConfig()
+    return [song_model(i, load_reference(p), cfg) for i, p in song_files(sources)]
+
+
+def load_song_chromas(sources: list[Path] | Path, cfg: ChromaConfig | None = None) -> dict[str, np.ndarray]:
+    """Each song's chroma for the sound-matching first pass (same files and ids as `load_songs`)."""
+    return {i: reference_chroma(load_reference(p), cfg) for i, p in song_files(sources)}
+
+
+def song_files(sources: list[Path] | Path) -> list[tuple[str, Path]]:
     pairs: list[tuple[str, Path]] = []
     for src in sources if isinstance(sources, list) else [sources]:
         if isinstance(src, tuple):
@@ -48,7 +59,7 @@ def load_songs(sources: list[Path] | Path, cfg: SegmentConfig | None = None) -> 
     ids = [i for i, _ in pairs]
     if len(set(ids)) != len(ids):
         raise ValueError(f"two reference files have the same song id: {sorted(i for i in ids if ids.count(i) > 1)}")
-    return [song_model(i, load_reference(p), cfg) for i, p in pairs]
+    return pairs
 
 
 def merge_chunks(parts: list[tuple[float, float, list[PerfNote]]], overlap_s: float) -> list[PerfNote]:
@@ -101,8 +112,14 @@ def _load_notes(path: Path, version: str) -> list[PerfNote] | None:
 def annotate_class(path: str | Path, songs: list[SongModel], transcriber, out_dir: str | Path,
                    cfg: SegmentConfig | None = None, student: str = "unknown", keep_names: bool = False,
                    cut_clips: bool = True, clip_format: str = "flac", chunk_s: float = 600.0,
-                   reuse: bool = False, log=None) -> dict:
-    """Write `<out>/<student>/<class>.json` (the annotation), the transcript, and the clips; return the record."""
+                   reuse: bool = False, log=None, prefilter: dict[str, np.ndarray] | None = None,
+                   chroma_cfg: ChromaConfig | None = None) -> dict:
+    """Write `<out>/<student>/<class>.json` (the annotation), the transcript, and the clips; return the record.
+
+    With `prefilter` (song chromas from `load_song_chromas`), the sound-matching pass runs first and only the
+    stretches where a song may be played in full are transcribed, plus `chroma_cfg.pad_s` on each side.
+    It is much faster, but an attempt abandoned early is not looked for.
+    """
     import soundfile as sf
 
     cfg = cfg or SegmentConfig()
@@ -115,10 +132,27 @@ def annotate_class(path: str | Path, songs: list[SongModel], transcriber, out_di
     audio = decode_audio(path, SR)
     duration = len(audio) / SR
     version = getattr(transcriber, "version", transcriber.name if hasattr(transcriber, "name") else "unknown")
+    first_pass = None
+    if prefilter is not None:
+        chroma_cfg = chroma_cfg or ChromaConfig()
+        plays = find_songs(audio_chroma(audio, SR, chroma_cfg), prefilter, chroma_cfg)
+        spans = windows(plays, duration, chroma_cfg)
+        first_pass = {"method": "chroma", "plays": plays, "windows": [[round(a, 2), round(b, 2)] for a, b in spans],
+                      "transcribed_s": round(sum(b - a for a, b in spans), 1), "config": asdict(chroma_cfg)}
+        version += "+chroma-windows"
+        if log:
+            log(f"sound match: {sum(p['accepted'] for p in plays)} full plays, {len(plays)} candidates; "
+                f"transcribing {first_pass['transcribed_s'] / 60:.1f} of {duration / 60:.1f} min")
     notes_path = work / f"{stem}.notes.json"
     notes = _load_notes(notes_path, version) if reuse else None
     if notes is None:
-        notes = transcribe_long(audio, SR, transcriber, chunk_s=chunk_s, log=log)
+        if first_pass is None:
+            notes = transcribe_long(audio, SR, transcriber, chunk_s=chunk_s, log=log)
+        else:
+            notes = []
+            for a, b in spans:
+                part = transcribe_long(audio[int(a * SR):int(b * SR)], SR, transcriber, chunk_s=chunk_s)
+                notes += [PerfNote(n.pitch, n.onset + a, n.offset + a, n.velocity) for n in part]
         _save_notes(notes_path, notes, version, duration)
     found = find_clips(notes, songs, cfg)
 
@@ -152,5 +186,7 @@ def annotate_class(path: str | Path, songs: list[SongModel], transcriber, out_di
         "config": found["config"],
         "seconds_taken": round(time.perf_counter() - t0, 1),
     }
+    if first_pass is not None:
+        record["first_pass"] = first_pass
     (work / f"{stem}.json").write_text(json.dumps(record, indent=1))
     return record

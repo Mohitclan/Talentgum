@@ -22,17 +22,18 @@ import time
 import traceback
 from pathlib import Path
 
-from ras.segment import annotate_class, load_songs, student_id
+from ras.segment import annotate_class, load_song_chromas, load_songs, student_id
 from ras.segment.classfile import AUDIO_EXTS
 
 _state: dict = {}
 
 
-def _init(songs_dir: str, out: str, chunk_s: float, keep_names: bool, clips: bool) -> None:
+def _init(songs_dir: str, out: str, chunk_s: float, keep_names: bool, clips: bool, prefilter: bool = False) -> None:
     from ras.core.transcribe import get_transcriber
 
     _state.update(songs=load_songs(Path(songs_dir)), tr=get_transcriber("transkun"), out=Path(out),
-                  chunk_s=chunk_s, keep_names=keep_names, clips=clips)
+                  chunk_s=chunk_s, keep_names=keep_names, clips=clips,
+                  chromas=load_song_chromas(Path(songs_dir)) if prefilter else None)
 
 
 def _run(job: tuple[str, str]) -> dict:
@@ -41,7 +42,7 @@ def _run(job: tuple[str, str]) -> dict:
     try:
         rec = annotate_class(path, _state["songs"], _state["tr"], _state["out"], student=student,
                              keep_names=_state["keep_names"], cut_clips=_state["clips"],
-                             chunk_s=_state["chunk_s"], reuse=True)
+                             chunk_s=_state["chunk_s"], reuse=True, prefilter=_state["chromas"])
         return {"path": path, "ok": True, "clips": len(rec["clips"]),
                 "review": sum(c["status"] == "needs_review" for c in rec["clips"]),
                 "minutes": rec["duration_s"] / 60, "seconds": time.time() - t0}
@@ -94,6 +95,8 @@ def main() -> None:
     ap.add_argument("--keep-names", action="store_true", help="use student folder names instead of hashed ids")
     ap.add_argument("--no-clips", action="store_true", help="write annotations only, no audio clips")
     ap.add_argument("--limit", type=int, default=0, help="only the first N recordings (for a timing test)")
+    ap.add_argument("--prefilter", action="store_true",
+                    help="match the songs' sound first (CPU) and transcribe only where a song may be played in full")
     a = ap.parse_args()
 
     a.out.mkdir(parents=True, exist_ok=True)
@@ -111,7 +114,7 @@ def main() -> None:
     t0, done, audio_min, failures = time.time(), 0, 0.0, []
     ctx = mp.get_context("spawn")  # CUDA cannot be shared with forked processes
     with ctx.Pool(a.workers, initializer=_init,
-                  initargs=(str(a.songs), str(a.out), a.chunk_s, a.keep_names, not a.no_clips)) as pool:
+                  initargs=(str(a.songs), str(a.out), a.chunk_s, a.keep_names, not a.no_clips, a.prefilter)) as pool:
         for r in pool.imap_unordered(_run, todo):
             done += 1
             el = time.time() - t0

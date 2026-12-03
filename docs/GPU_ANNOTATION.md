@@ -86,6 +86,10 @@ RAS_DEVICE=cuda .venv/bin/python scripts/segment_batch.py /data/classes \
   Failed files are in `/data/out/failures.csv` and are retried on the next run.
 - `--no-clips` writes only the JSON (no audio clips) if disk is tight; clips can be cut later from the JSON.
 - Student folder names are replaced by hashed ids; `--keep-names` keeps them.
+- `--prefilter` matches the songs' sound first on the CPU and transcribes only the stretches where a song may
+  be played in full (about a fifth of each class on the first 3 real classes), so the GPU run is several times
+  shorter. It does not look for attempts abandoned early. See "Fast first pass" in
+  [CLASS_RECORDINGS.md](CLASS_RECORDINGS.md). For only the index (no GPU at all): `ras find-songs`.
 
 ## 6. Bring the results back and stop paying
 

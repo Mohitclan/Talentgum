@@ -1,0 +1,1181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Class Recording Segmentation</title>
+<meta name="description" content="How RAS finds the student attempt in a long class recording and identifies the reference MIDI file. Written to ASD-STE100 rules.">
+<style>
+:root{
+  --bg:#f7f7f5; --surface:#ffffff; --surface-2:#f0f0ec; --text:#1c1d1f; --muted:#5d6066; --line:#dcdcd6;
+  --accent:#1f5fae; --accent-soft:#e6eef9; --code-bg:#f3f3ef; --code-text:#22242a;
+  --note:#1f5fae; --note-bg:#eaf1fb; --caution:#9a6200; --caution-bg:#fdf4e2; --warning:#b3261e; --warning-bg:#fcebea;
+  --ok:#1d7a46; --ok-bg:#e7f5ec; --new:#6b3fa0; --new-bg:#f1eafa;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#15171a; --surface:#1c1f23; --surface-2:#23272c; --text:#e6e6e3; --muted:#a0a4ab; --line:#33383f;
+    --accent:#7fb0f0; --accent-soft:#1f2b3b; --code-bg:#111316; --code-text:#e3e5e8;
+    --note:#8fb8f2; --note-bg:#1b2533; --caution:#f0bd5a; --caution-bg:#2e2615; --warning:#f2958f; --warning-bg:#331b1a;
+    --ok:#7fd3a0; --ok-bg:#16291e; --new:#c3a3ee; --new-bg:#271e33;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#15171a; --surface:#1c1f23; --surface-2:#23272c; --text:#e6e6e3; --muted:#a0a4ab; --line:#33383f;
+  --accent:#7fb0f0; --accent-soft:#1f2b3b; --code-bg:#111316; --code-text:#e3e5e8;
+  --note:#8fb8f2; --note-bg:#1b2533; --caution:#f0bd5a; --caution-bg:#2e2615; --warning:#f2958f; --warning-bg:#331b1a;
+  --ok:#7fd3a0; --ok-bg:#16291e; --new:#c3a3ee; --new-bg:#271e33;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 var(--sans);-webkit-text-size-adjust:100%}
+a{color:var(--accent)}
+.layout{display:grid;grid-template-columns:280px minmax(0,1fr);max-width:1320px;margin:0 auto}
+nav.toc{position:sticky;top:0;height:100vh;overflow:auto;padding:28px 18px 40px 24px;border-right:1px solid var(--line);font-size:14px}
+nav.toc .brand{font-weight:700;font-size:15px;margin-bottom:4px}
+nav.toc .sub{color:var(--muted);font-size:12.5px;margin-bottom:18px}
+nav.toc ol{list-style:none;margin:0;padding:0}
+nav.toc li{margin:2px 0}
+nav.toc li ol{padding-left:14px;margin:2px 0 8px}
+nav.toc a{color:var(--text);text-decoration:none;display:block;padding:3px 8px;border-radius:6px}
+nav.toc a:hover{background:var(--surface-2)}
+nav.toc li ol a{color:var(--muted);font-size:13px}
+main{padding:36px 48px 80px;min-width:0}
+header.doc{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:28px 30px;margin-bottom:28px}
+header.doc .kicker{font-size:12.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:6px}
+header.doc h1{margin:0 0 14px;font-size:30px;line-height:1.25}
+.meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px 18px;font-size:13.5px;margin-top:14px}
+.meta div{border-top:1px solid var(--line);padding-top:8px}
+.meta b{display:block;color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.05em}
+section{margin:0 0 34px}
+h2{font-size:23px;margin:44px 0 12px;padding-bottom:8px;border-bottom:2px solid var(--line);scroll-margin-top:16px}
+h3{font-size:18px;margin:28px 0 8px;scroll-margin-top:16px}
+h4{font-size:15.5px;margin:20px 0 6px}
+p{margin:8px 0 12px}
+ul,ol{margin:6px 0 14px;padding-left:24px}
+li{margin:3px 0}
+code{font-family:var(--mono);font-size:.88em;background:var(--code-bg);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+pre{margin:0;overflow:auto;padding:16px 18px;background:var(--code-bg);color:var(--code-text);font:13px/1.55 var(--mono);tab-size:4}
+pre code{background:none;padding:0;font-size:inherit;overflow-wrap:normal}
+.codebox{border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:12px 0 20px;background:var(--code-bg)}
+.codebox .bar{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:7px 12px;background:var(--surface-2);border-bottom:1px solid var(--line);font:12.5px var(--mono);color:var(--muted)}
+.codebox button{font:12px var(--sans);border:1px solid var(--line);background:var(--surface);color:var(--text);border-radius:6px;padding:3px 10px;cursor:pointer}
+.codebox button:hover{border-color:var(--accent)}
+.codebox details summary{cursor:pointer;padding:8px 12px;font-size:13px;color:var(--muted)}
+table{border-collapse:collapse;width:100%;margin:10px 0 18px;font-size:14px;background:var(--surface)}
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px;margin:10px 0 18px}
+.tablewrap table{margin:0;border:none}
+th,td{text-align:left;vertical-align:top;padding:8px 11px;border-bottom:1px solid var(--line)}
+th{background:var(--surface-2);font-weight:600;font-size:13px}
+tr:last-child td{border-bottom:none}
+.callout{border-left:4px solid;border-radius:0 8px 8px 0;padding:10px 14px;margin:12px 0 16px;font-size:15px}
+.callout b.lbl{display:block;font-size:12px;letter-spacing:.08em;margin-bottom:2px}
+.callout p{margin:4px 0}
+.note{border-color:var(--note);background:var(--note-bg)} .note b.lbl{color:var(--note)}
+.caution{border-color:var(--caution);background:var(--caution-bg)} .caution b.lbl{color:var(--caution)}
+.warning{border-color:var(--warning);background:var(--warning-bg)} .warning b.lbl{color:var(--warning)}
+.answer{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:14px 0 8px}
+.answer .card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+.answer .card h3{margin:0 0 8px;font-size:16px}
+.answer .card ol{margin:0;padding-left:20px;font-size:14.5px}
+.tag{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 7px;border-radius:999px;vertical-align:1px;white-space:nowrap}
+.tag.built{background:var(--ok-bg);color:var(--ok)}
+.tag.new{background:var(--new-bg);color:var(--new)}
+.tag.opt{background:var(--surface-2);color:var(--muted)}
+ol.steps{counter-reset:s;list-style:none;padding-left:0}
+ol.steps>li{counter-increment:s;position:relative;padding-left:40px;margin:8px 0}
+ol.steps>li::before{content:counter(s);position:absolute;left:0;top:1px;width:26px;height:26px;border-radius:50%;background:var(--accent-soft);color:var(--accent);font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center}
+.flow{display:flex;flex-direction:column;gap:0;margin:16px 0 22px}
+.lane{display:grid;grid-template-columns:1fr;gap:6px;margin-bottom:14px}
+.lane .lname{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.boxes{display:flex;flex-wrap:nowrap;gap:6px;align-items:stretch}
+.box{background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:8px 10px;font-size:13.5px;line-height:1.35;min-width:0;flex:1 1 0}
+.box small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+.box.newb{border-color:var(--new);border-style:dashed}
+.box.optb{border-style:dotted}
+.arrow{color:var(--muted);font-size:16px;flex:0 0 auto;align-self:center}
+.formula{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 16px;font:14px/1.7 var(--mono);overflow-x:auto;margin:10px 0 16px}
+.kv{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px;font-size:14.5px}
+.kv dt{font-weight:600}
+.kv dd{margin:0}
+.toggle{position:fixed;top:12px;right:14px;z-index:5;font:12.5px var(--sans);border:1px solid var(--line);background:var(--surface);color:var(--text);border-radius:999px;padding:5px 12px;cursor:pointer}
+footer{color:var(--muted);font-size:13px;border-top:1px solid var(--line);padding-top:14px;margin-top:40px}
+@media (max-width:980px){
+  .layout{grid-template-columns:1fr}
+  nav.toc{position:static;height:auto;border-right:none;border-bottom:1px solid var(--line);padding:18px 16px}
+  main{padding:20px 16px 60px}
+  .answer{grid-template-columns:1fr}
+  .boxes{flex-direction:column}
+  .arrow{transform:rotate(90deg);line-height:1}
+  header.doc{padding:20px 18px}
+  header.doc h1{font-size:24px}
+}
+@media print{
+  nav.toc,.toggle,.codebox button{display:none}
+  .layout{display:block}
+  main{padding:0}
+  .codebox details{display:block}
+  .codebox details>*{display:block}
+  h2{break-after:avoid}
+  pre{white-space:pre-wrap}
+}
+</style>
+</head>
+<body>
+<button class="toggle" id="themeToggle" type="button" aria-label="Change the color theme">Theme</button>
+<div class="layout">
+<nav class="toc" aria-label="Table of contents">
+  <div class="brand">RAS · Class recordings</div>
+  <div class="sub">RAS-TD-SEG-001 · Rev A</div>
+  <ol>
+    <li><a href="#answer">0 Short answer</a></li>
+    <li><a href="#intro">1 Introduction</a>
+      <ol><li><a href="#purpose">1.1 Purpose and scope</a></li><li><a href="#ste">1.2 Writing rules</a></li><li><a href="#terms">1.3 Technical names and verbs</a></li></ol></li>
+    <li><a href="#problem">2 Description of the problem</a></li>
+    <li><a href="#method">3 Description of the method</a>
+      <ol><li><a href="#principle">3.1 Main principle</a></li><li><a href="#flow">3.2 Flow</a></li><li><a href="#why">3.3 Why notes first</a></li><li><a href="#status">3.4 Status of each part</a></li></ol></li>
+    <li><a href="#prep">4 Data and equipment</a></li>
+    <li><a href="#procA">5 Procedure A: find the attempts</a></li>
+    <li><a href="#procB">6 Procedure B: identify the MIDI file</a></li>
+    <li><a href="#procC">7 Procedure C: teacher or student</a></li>
+    <li><a href="#impl">8 Technical implementation</a>
+      <ol><li><a href="#existing">8.1 Existing modules</a></li><li><a href="#algo">8.2 Algorithms</a></li><li><a href="#code">8.3 New modules (code)</a></li><li><a href="#wiring">8.4 Integration</a></li><li><a href="#record">8.5 Output record</a></li><li><a href="#tests">8.6 Tests to add</a></li></ol></li>
+    <li><a href="#params">9 Parameters</a></li>
+    <li><a href="#calib">10 Calibration and acceptance</a></li>
+    <li><a href="#fault">11 Fault isolation</a></li>
+    <li><a href="#results">12 Smoke-test results</a></li>
+    <li><a href="#open">13 Open items</a></li>
+    <li><a href="#refs">14 References</a></li>
+  </ol>
+</nav>
+
+<main>
+<header class="doc">
+  <div class="kicker">Technical description and procedure</div>
+  <h1>Class recordings: find the student attempt and identify the reference MIDI file</h1>
+  <p>This document tells you how the Recording Assessment System (RAS) finds a student's attempt in a long class recording. It also tells you how RAS identifies the applicable reference MIDI file for that attempt.</p>
+  <div class="meta">
+    <div><b>Document</b>RAS-TD-SEG-001</div>
+    <div><b>Revision</b>A · 2026-11-10</div>
+    <div><b>Applies to</b>RAS 0.1.0, <code>ras/segment/</code></div>
+    <div><b>Transcriber</b>Transkun V2 (<code>2.0.pt</code>)</div>
+    <div><b>Writing standard</b>ASD-STE100 rules</div>
+    <div><b>Status</b>Part built, part proposed</div>
+  </div>
+</header>
+
+<section id="answer">
+<h2>0 Short answer</h2>
+<p>RAS does not search the audio for the song directly. It changes the full class recording into notes, then it searches the notes for each reference song. One search gives the two results: the location of each attempt and the applicable song.</p>
+<div class="answer">
+  <div class="card">
+    <h3>Question 1: Where is the attempt in the recording?</h3>
+    <ol>
+      <li>Transcribe the full class with Transkun, in 10-minute pieces.</li>
+      <li>Remove isolated notes. Speech and noise give isolated notes.</li>
+      <li>Join the remaining notes into playing regions.</li>
+      <li>Align the note steps of each region with the note steps of each song.</li>
+      <li>The first and the last aligned note give the start time and the end time.</li>
+      <li>Remove that stretch and search again. This finds each repeated attempt.</li>
+    </ol>
+  </div>
+  <div class="card">
+    <h3>Question 2: Which MIDI file applies?</h3>
+    <ol>
+      <li>The song with the most aligned steps is the candidate.</li>
+      <li>Compare it with the second-best song on the same stretch (the margin).</li>
+      <li>Do an audio check: search the clip sound in each rendered song.</li>
+      <li>Compare the result with the lesson plan from the client, if you have it.</li>
+      <li>If two of these do not agree, a teacher must examine the clip.</li>
+    </ol>
+  </div>
+</div>
+<div class="callout note"><b class="lbl">NOTE</b><p>Steps 1 to 6 and the margin are in the code now (<code>ras segment</code>). The audio check, the left-hand search, the teacher/student groups and the lesson plan are new. Section 8.3 gives their code. The code passed a smoke test on synthetic data (Section 12).</p></div>
+</section>
+
+<section id="intro">
+<h2>1 Introduction</h2>
+<h3 id="purpose">1.1 Purpose and scope</h3>
+<p>Use this document to implement, to operate and to tune the class-recording stage of RAS. This stage cuts a class recording into one clip for each song attempt. Each clip then goes to the usual assessment (<code>ras assess</code>).</p>
+<p>This document applies to these conditions:</p>
+<ul>
+  <li>The class recordings are online classes, 40 to 60 minutes long, in M4A/AAC format.</li>
+  <li>A class can contain talk, teacher demonstrations, silence, and more than one attempt of one or two songs.</li>
+  <li>The references are MusicXML (MXL) and MIDI files. The file name is the song identifier (for example <code>ode_to_joy.mid</code>).</li>
+  <li>The assessment accepts one performance of 5 minutes or less.</li>
+</ul>
+<p>This document does not apply to production uploads. A production upload is one recording of 2 to 3 minutes, and it does not go through this stage.</p>
+
+<h3 id="ste">1.2 Writing rules</h3>
+<p>The text of this document follows the writing rules of ASD-STE100 (Simplified Technical English):</p>
+<ul>
+  <li>One instruction in each procedural sentence. Procedural sentences have 20 words or fewer.</li>
+  <li>Descriptive sentences have 25 words or fewer.</li>
+  <li>Active voice and the imperative form for instructions.</li>
+  <li>One word for one meaning. Section 1.3 gives the technical names and the technical verbs.</li>
+  <li>Safety and quality notices have three levels: WARNING, CAUTION and NOTE.</li>
+</ul>
+<p>Code, file names, parameter names, JSON keys and command lines do not follow these rules. They are as they are in the software.</p>
+
+<h3 id="terms">1.3 Technical names and technical verbs</h3>
+<div class="tablewrap"><table>
+<tr><th>Word</th><th>Type</th><th>Meaning in this document</th></tr>
+<tr><td>class recording</td><td>name</td><td>The audio file of one full online class.</td></tr>
+<tr><td>attempt</td><td>name</td><td>One continuous performance of one song, or of a part of one song.</td></tr>
+<tr><td>clip</td><td>name</td><td>The audio of one attempt, with 2 s of pad before and after it.</td></tr>
+<tr><td>reference</td><td>name</td><td>The MXL or MIDI file of a song. It is the only source of the correct notes.</td></tr>
+<tr><td>playing region</td><td>name</td><td>A time span with dense notes and no silence longer than 6 s.</td></tr>
+<tr><td>melody line</td><td>name</td><td>The highest note at each onset.</td></tr>
+<tr><td>bass line</td><td>name</td><td>The lowest left-hand note at each onset that has a left-hand note.</td></tr>
+<tr><td>step</td><td>name</td><td>The pitch difference between two adjacent notes of a line, in semitones.</td></tr>
+<tr><td>margin</td><td>name</td><td>How much better the best song matches than the second-best song, from 0 to 1.</td></tr>
+<tr><td>chroma</td><td>name</td><td>12 values for each audio frame: the energy of each pitch class (C, C#, ... B).</td></tr>
+<tr><td>CENS</td><td>name</td><td>Chroma that is smoothed in time and normalized. It tolerates differences in tempo and in sound.</td></tr>
+<tr><td>DTW</td><td>name</td><td>Dynamic time warping. It aligns two sequences that have different tempos.</td></tr>
+<tr><td>Smith-Waterman</td><td>name</td><td>A local alignment method. It finds the best matching part of two sequences.</td></tr>
+<tr><td>transcribe</td><td>verb</td><td>To change audio into a list of notes with pitch, start and end.</td></tr>
+<tr><td>align</td><td>verb</td><td>To pair the items of two sequences in their order.</td></tr>
+<tr><td>match</td><td>verb</td><td>To have the same value, or to align with a low cost.</td></tr>
+<tr><td>render</td><td>verb</td><td>To make audio from notes with a synthesizer.</td></tr>
+<tr><td>decode</td><td>verb</td><td>To change a compressed audio file into samples.</td></tr>
+</table></div>
+</section>
+
+<section id="problem">
+<h2>2 Description of the problem</h2>
+<p>The client gives two sets of files:</p>
+<ul>
+  <li>Class recordings. Each recording can be up to 1 hour long.</li>
+  <li>Reference files (MXL and MIDI). There is one file for each song of the course.</li>
+</ul>
+<p>The student plays the song for only a short time in each recording. The recording has no timestamps and no song labels. RAS must find two things:</p>
+<ol>
+  <li>The start time and the end time of each attempt.</li>
+  <li>The reference file that agrees with each attempt.</li>
+</ol>
+<p>These conditions make the task difficult:</p>
+<div class="tablewrap"><table>
+<tr><th>Condition</th><th>Effect</th><th>Solution in this document</th></tr>
+<tr><td>Talk, noise and silence fill most of the class.</td><td>The transcriber gives some false notes in the talk.</td><td>Remove isolated notes (5.4). Optional piano filter before transcription (5.2).</td></tr>
+<tr><td>The student stops and starts again.</td><td>One playing region holds more than one attempt.</td><td>Search again after each attempt is found (5.7).</td></tr>
+<tr><td>The student plays wrong notes or a slow tempo.</td><td>An exact note comparison fails.</td><td>Local alignment of steps, with mismatch and gap costs (5.6).</td></tr>
+<tr><td>The beginner songs move by the same small steps.</td><td>Twinkle, Mary and Ode to Joy look alike in the notes. The margin is small.</td><td>Audio check (6.3). Lesson plan (6.1).</td></tr>
+<tr><td>The student plays the left hand only.</td><td>The melody line has no melody. The current code does not find the attempt.</td><td>Bass-line search (5.5, 8.3.1).</td></tr>
+<tr><td>The teacher plays the same song as a demonstration.</td><td>A demonstration looks the same as an attempt in the notes.</td><td>Sound-source groups and a selection rule (Section 7).</td></tr>
+<tr><td>The online call cuts or reduces the piano when a person talks.</td><td>Notes are missing in the transcription.</td><td>The local alignment tolerates gaps. A teacher examines clips with low scores.</td></tr>
+<tr><td>Transkun on a CPU is slow (about 25 minutes for a 45-minute class).</td><td>A large batch takes a long time.</td><td>Use a GPU. Optional piano filter (5.2). Keep each transcript and use it again.</td></tr>
+</table></div>
+</section>
+
+<section id="method">
+<h2>3 Description of the method</h2>
+<h3 id="principle">3.1 Main principle</h3>
+<p>RAS transcribes the full class one time. All of the subsequent steps use the notes, not the audio. The notes are small and fast to search. You can change a threshold and search again without a new transcription.</p>
+<p>RAS compares the steps between notes, not the pitches. A wrong note changes only one or two steps. A transposed performance has the same steps. The local alignment finds the best matching stretch of a song in a long note sequence. That stretch gives the time window. The song with the best stretch gives the reference file.</p>
+<p>An audio check gives a second, independent opinion on the song. It does not use the transcription. Thus a transcription error cannot cause the same mistake in the two results.</p>
+
+<h3 id="flow">3.2 Flow</h3>
+<div class="flow" role="img" aria-label="Flow of the class-recording stage">
+  <div class="lane"><div class="lname">Input</div><div class="boxes">
+    <div class="box">Class recording<small>M4A/AAC, up to 60 min</small></div><span class="arrow">→</span>
+    <div class="box">Decode<small>FFmpeg, 44.1 kHz mono</small></div><span class="arrow">→</span>
+    <div class="box optb">Piano filter<small>PANNs, optional</small></div><span class="arrow">→</span>
+    <div class="box">Transcribe<small>Transkun V2, 10-min pieces</small></div>
+  </div></div>
+  <div class="lane"><div class="lname">Find attempts</div><div class="boxes">
+    <div class="box">Remove isolated notes</div><span class="arrow">→</span>
+    <div class="box">Playing regions<small>gap &gt; 6 s ends a region</small></div><span class="arrow">→</span>
+    <div class="box">Melody line<small>+ bass line (new)</small></div><span class="arrow">→</span>
+    <div class="box">Local alignment of steps<small>Smith-Waterman, each song</small></div><span class="arrow">→</span>
+    <div class="box">Remove attempt, search again</div>
+  </div></div>
+  <div class="lane"><div class="lname">Identify song</div><div class="boxes">
+    <div class="box">Best song + margin</div><span class="arrow">→</span>
+    <div class="box newb">Audio check<small>CENS + subsequence DTW</small></div><span class="arrow">→</span>
+    <div class="box newb">Lesson plan<small>from the client</small></div><span class="arrow">→</span>
+    <div class="box">Status<small>auto / needs_review</small></div>
+  </div></div>
+  <div class="lane"><div class="lname">Output</div><div class="boxes">
+    <div class="box newb">Teacher or student<small>sound-source groups</small></div><span class="arrow">→</span>
+    <div class="box">Clip + JSON record<small>pad 2 s, max 300 s</small></div><span class="arrow">→</span>
+    <div class="box">Teacher check</div><span class="arrow">→</span>
+    <div class="box">ras assess</div>
+  </div></div>
+</div>
+<p>Solid boxes are built. Dashed boxes are new (Section 8.3). The dotted box is optional.</p>
+
+<h3 id="why">3.3 Why notes first, and not audio first</h3>
+<p>Two methods can do this task. RAS uses method A, and it uses method B only as a check.</p>
+<div class="tablewrap"><table>
+<tr><th></th><th>A. Notes first (RAS)</th><th>B. Audio first</th></tr>
+<tr><td>How it works</td><td>Transcribe the full class. Align note steps with each song.</td><td>Render each song. Search its chroma in the chroma of the full class with subsequence DTW.</td></tr>
+<tr><td>Wrong notes</td><td>Good tolerance: one wrong note changes one or two steps.</td><td>Good tolerance: chroma is smoothed.</td></tr>
+<tr><td>Transposition</td><td>No effect: steps do not change.</td><td>Try 12 shifts of the chroma.</td></tr>
+<tr><td>Songs that look alike</td><td>Weak: the same steps give the same score.</td><td>Better: chroma also uses the harmony and the rhythm.</td></tr>
+<tr><td>Restarts, repeated parts</td><td>Good: search again after each attempt.</td><td>Needs extra logic (chunks and chains).</td></tr>
+<tr><td>Cost</td><td>One transcription of the full class (GPU). The search is fast.</td><td>No transcription. The search is fast on a CPU.</td></tr>
+<tr><td>Result for the assessment</td><td>The transcript is necessary for the assessment anyway.</td><td>A transcription of the clip is necessary after the search.</td></tr>
+</table></div>
+<p>The two methods have different weak points. Thus RAS uses method B as a second opinion on the song of each clip (Section 6.3).</p>
+
+<h3 id="status">3.4 Status of each part</h3>
+<div class="tablewrap"><table>
+<tr><th>Part</th><th>Status</th><th>Location</th></tr>
+<tr><td>Chunked transcription, transcript cache</td><td><span class="tag built">built</span></td><td><code>ras/segment/classfile.py</code>: <code>transcribe_long</code>, <code>merge_chunks</code></td></tr>
+<tr><td>Isolated notes, playing regions, melody line</td><td><span class="tag built">built</span></td><td><code>ras/segment/find.py</code>: <code>drop_isolated</code>, <code>playing_regions</code>, <code>melody_of_notes</code></td></tr>
+<tr><td>Local alignment of steps</td><td><span class="tag built">built</span></td><td><code>ras/segment/align.py</code>: <code>local_align</code></td></tr>
+<tr><td>Repeated attempts, margin, review reasons</td><td><span class="tag built">built</span></td><td><code>ras/segment/find.py</code>: <code>_attempts</code>, <code>_describe</code></td></tr>
+<tr><td>Clips, record, evaluation against labels</td><td><span class="tag built">built</span></td><td><code>annotate_class</code>, <code>ras/segment/evaluate.py</code>, <code>ras segment-eval</code></td></tr>
+<tr><td>Bass line for left-hand attempts</td><td><span class="tag new">new</span></td><td><code>ras/segment/hands.py</code> (8.3.1)</td></tr>
+<tr><td>Audio check of the song</td><td><span class="tag new">new</span></td><td><code>ras/segment/audio_check.py</code> (8.3.2)</td></tr>
+<tr><td>Teacher/student sound-source groups</td><td><span class="tag new">new</span></td><td><code>ras/segment/source.py</code> (8.3.3)</td></tr>
+<tr><td>Lesson plan and attempt selection</td><td><span class="tag new">new</span></td><td><code>ras/segment/choose.py</code> (8.3.4)</td></tr>
+<tr><td>Piano filter before transcription</td><td><span class="tag opt">optional</span></td><td><code>ras/segment/prefilter.py</code> (8.3.5), not tested</td></tr>
+</table></div>
+</section>
+
+<section id="prep">
+<h2>4 Data and equipment</h2>
+<h3>4.1 Data to get from the client</h3>
+<p>Ask the client for these items. Each item makes the result more accurate or decreases the work for the teachers.</p>
+<div class="tablewrap"><table>
+<tr><th>Item</th><th>Why it is necessary</th><th>Priority</th></tr>
+<tr><td>All reference files (MXL and MIDI) of the five songs</td><td>RAS can find only the songs that it has a reference for. Only Ode to Joy is available now.</td><td>Mandatory</td></tr>
+<tr><td>Lesson plan: the song or songs of each class (CSV: <code>student,class_file,song_id</code>)</td><td>It decreases the list of candidate songs. It finds labels that are wrong.</td><td>High</td></tr>
+<tr><td>Separate audio track for each participant, if the meeting tool can record it</td><td>The teacher and the student are then on different tracks. This removes the teacher/student problem.</td><td>High</td></tr>
+<tr><td>Which hand the reference contains, and the hand rule for each lesson</td><td>A left-hand attempt needs a left-hand reference.</td><td>High</td></tr>
+<tr><td>Five or more classes with the start time, end time and song of each attempt (teacher labels)</td><td>You need them to measure the accuracy and to tune the thresholds (Section 10).</td><td>High</td></tr>
+<tr><td>A short recording of each teacher's piano in the online call</td><td>It gives the sound signature of the teacher (Section 7).</td><td>Medium</td></tr>
+<tr><td>The rule for the assessment: all attempts, the last full attempt, or the best attempt</td><td>It sets the selection rule (Section 7.3).</td><td>Medium</td></tr>
+</table></div>
+<div class="callout caution"><b class="lbl">CAUTION</b><p>The class recordings contain children and other persons. Keep the recordings, the transcripts and the clips in storage with access control. Do not send student names outside the team. RAS replaces each student folder name with a hashed identifier, unless you use <code>--keep-names</code>.</p></div>
+
+<h3>4.2 Software</h3>
+<div class="tablewrap"><table>
+<tr><th>Item</th><th>Use</th><th>Status in the repository</th></tr>
+<tr><td>Python 3.12 and <code>.venv</code> from <code>scripts/setup.sh</code></td><td>Runtime</td><td>Installed</td></tr>
+<tr><td>FFmpeg on the PATH</td><td>Decode the class recordings</td><td>Installed</td></tr>
+<tr><td><code>transkun</code> 2.x and <code>torch</code></td><td>Transcription</td><td>Installed (extra <code>transkun</code>)</td></tr>
+<tr><td><code>librosa</code>, <code>scipy</code>, <code>numpy&lt;2</code></td><td>Chroma, DTW, groups</td><td>Installed</td></tr>
+<tr><td><code>ras.synth.render</code></td><td>Render a song to audio for the audio check. No SoundFont is necessary.</td><td>Installed</td></tr>
+<tr><td><code>panns_inference</code></td><td>Optional piano filter</td><td>Not installed. Examine the licence of the model weights before use.</td></tr>
+</table></div>
+
+<h3>4.3 Hardware and time</h3>
+<ul>
+  <li>On the Intel laptop CPU, Transkun took about 4.5 minutes for 8 minutes of audio. A 45-minute class will thus take about 25 minutes.</li>
+  <li>A CUDA GPU decreases this time. The decrease is not measured yet. Measure one real class on the GPU before you plan the full batch.</li>
+  <li>The audio check took about 2.4 s for each clip with five songs on the same CPU.</li>
+  <li>This stage is a batch job. The 5-minute and 15-minute limits of the service do not apply to it.</li>
+</ul>
+</section>
+
+<section id="procA">
+<h2>5 Procedure A: find the attempts (the time window)</h2>
+<p>Do the steps in the given sequence. The command <code>ras segment</code> does steps 5.1 and 5.3 to 5.8.</p>
+<pre class="cmd"><code>.venv/bin/ras segment classes/ --songs songs/ --out data/classes</code></pre>
+
+<h3>5.1 Decode the recording</h3>
+<ol class="steps">
+  <li>Put each class recording in a folder with the name of the student: <code>classes/&lt;student&gt;/&lt;class&gt;.m4a</code>.</li>
+  <li>RAS decodes each file to mono at 44.1 kHz with FFmpeg (<code>decode_audio</code>).</li>
+</ol>
+
+<h3>5.2 Optional: find the piano parts before transcription <span class="tag opt">optional</span></h3>
+<p>Do this step only if the GPU time is a problem. A sound-event model (PANNs) gives a piano probability for each 10 ms frame. RAS keeps the seconds with a median probability above 0.2. It joins spans that are less than 6 s apart, and it adds 3 s of pad. Only these spans go to Transkun.</p>
+<div class="callout caution"><b class="lbl">CAUTION</b><p>A filter that is too strict removes quiet or short attempts. Make sure that the filter keeps all labelled attempts in the calibration set before you use it on the full batch.</p></div>
+
+<h3>5.3 Transcribe the full class</h3>
+<ol class="steps">
+  <li>Cut the audio into pieces of 600 s with an overlap of 10 s (<code>transcribe_long</code>).</li>
+  <li>Transcribe each piece with Transkun. Each piece gets its own level normalization.</li>
+  <li>Join the pieces at the center of each overlap (<code>merge_chunks</code>). The edges of a piece are less accurate.</li>
+  <li>RAS saves the notes as <code>&lt;class&gt;.notes.json</code>. A second run uses this file again (<code>--reuse</code>, the default).</li>
+</ol>
+
+<h3>5.4 Remove isolated notes and find the playing regions</h3>
+<ol class="steps">
+  <li>Keep a note only if 3 or more other notes start within 4 s of it (<code>drop_isolated</code>). Talk gives few, scattered notes.</li>
+  <li>Start a new region after a silence of more than 6 s (<code>region_gap_s</code>).</li>
+  <li>Discard a region with fewer than 8 notes.</li>
+</ol>
+
+<h3>5.5 Make the note lines</h3>
+<ol class="steps">
+  <li>Group onsets that are 70 ms apart or less into one chord (<code>group_s</code>).</li>
+  <li>Keep the highest note of each chord. This is the melody line (<code>melody_of_notes</code>).</li>
+  <li><span class="tag new">new</span> Keep the lowest note of each chord that has a note below middle C. This is the bass line (<code>bass_of_notes</code>).</li>
+  <li>Calculate the steps of each line. Limit each step to ±12 semitones (<code>intervals_of</code>).</li>
+</ol>
+<p>Do the same for each reference. The melody model uses the highest note at each score onset (<code>song_model</code>). The bass model uses the lowest left-hand note at each left-hand onset (<code>bass_model</code>).</p>
+<div class="callout note"><b class="lbl">NOTE</b><p>The bass line skips chords with right-hand notes only. If it did not, the right-hand melody would fill the bass line of a both-hands attempt, and the bass line would not match.</p></div>
+
+<h3>5.6 Align the steps with each song</h3>
+<ol class="steps">
+  <li>For each region, align its steps with the steps of each song (Smith-Waterman, Section 8.2.1).</li>
+  <li>Accept the best alignment only if it has 8 or more matched steps and a precision of 0.6 or more.</li>
+  <li>The first aligned note gives <code>start_s</code>. The last aligned note gives <code>end_s</code>.</li>
+  <li>The aligned part of the song gives <code>song_bars</code> and <code>coverage_pct</code>. An attempt with 85 % or more of the song is <code>full</code>. Other attempts are <code>partial</code>.</li>
+</ol>
+
+<h3>5.7 Find each repeated attempt</h3>
+<ol class="steps">
+  <li>Remove the notes of the accepted attempt from the region.</li>
+  <li>Search the remaining parts before and after it again.</li>
+  <li>Stop when no part gives a valid alignment.</li>
+</ol>
+<p>Thus a stopped attempt and the subsequent restart become two clips: one <code>partial</code> and one <code>full</code>.</p>
+
+<h3>5.8 Cut the clip</h3>
+<ol class="steps">
+  <li>Add 2 s of pad before the start and after the end (<code>clip_pad_s</code>).</li>
+  <li>If the clip is longer than 300 s, cut it at 300 s and set <code>needs_review</code> with the reason <code>clip_cut_at_5_min</code>.</li>
+  <li>Write the clip as FLAC. Write <code>assess_start_s</code>, the start of the playing in the clip.</li>
+  <li>Give the clip and <code>assess_start_s</code> to <code>ras assess</code>.</li>
+</ol>
+</section>
+
+<section id="procB">
+<h2>6 Procedure B: identify the reference MIDI file</h2>
+<p>Procedure A already gives a song for each attempt. Procedure B tells you how sure that result is, and when a teacher must examine it.</p>
+
+<h3>6.1 Use the lesson plan <span class="tag new">new</span></h3>
+<ol class="steps">
+  <li>Load the lesson plan CSV (<code>load_lesson_plan</code>).</li>
+  <li>Search all songs. Do not search only the planned songs. The plan can be wrong.</li>
+  <li>If a clip has a song that is not in the plan, set <code>needs_review</code> with the reason <code>not_in_lesson_plan</code>.</li>
+</ol>
+<div class="callout note"><b class="lbl">NOTE</b><p>The lesson plan never changes the song of a clip. It only sends a disagreement to a teacher.</p></div>
+
+<h3>6.2 Calculate the margin to the second-best song</h3>
+<p>For the stretch of each attempt, RAS aligns each other song again. It then calculates:</p>
+<div class="formula">margin = (matches_best − matches_second) / matches_best</div>
+<p>If the margin is less than 0.3, RAS sets <code>needs_review</code> with the reason <code>could_be_&lt;song&gt;</code>. The beginner songs move by the same small steps. Thus many clips get this reason (3 of 4 in the smoke test).</p>
+
+<h3>6.3 Do the audio check <span class="tag new">new</span></h3>
+<ol class="steps">
+  <li>Find which hands the attempt used. Use the <code>line</code> field: <code>top</code> is right hand, <code>bass</code> is left hand, <code>top+bass</code> is both hands.</li>
+  <li>Render each song with only those hands, at the score tempo (<code>song_chroma</code>). Keep the result in a cache.</li>
+  <li>Calculate CENS chroma of the clip audio, without pad.</li>
+  <li>Search the full clip inside each song with subsequence DTW (Section 8.2.2). The cost is the mean cost per clip frame.</li>
+  <li>Also try the song 1.7 times slower. Keep the lower cost.</li>
+  <li>The song with the lowest cost is the audio result. Calculate its margin to the second-lowest cost.</li>
+</ol>
+<div class="callout warning"><b class="lbl">WARNING</b><p>Do not render the two hands for a one-hand attempt. The left-hand chords change the chroma a lot. In the smoke test, a right-hand Twinkle clip then matched Ode to Joy better than Twinkle.</p></div>
+<div class="callout note"><b class="lbl">NOTE</b><p>Search the clip inside the song. Do not search the song inside the clip. An attempt is one stretch of the song, so the full clip must fit in the song. Every song must then explain the same frames, so short songs and long songs are comparable.</p></div>
+
+<h3>6.4 Decide the status</h3>
+<div class="tablewrap"><table>
+<tr><th>Notes result</th><th>Audio result</th><th>Action</th></tr>
+<tr><td>Song X, margin ≥ 0.3</td><td>Song X</td><td>Keep <code>auto</code>.</td></tr>
+<tr><td>Song X, margin &lt; 0.3 (<code>could_be_Y</code>)</td><td>Song X, audio margin ≥ 0.3, cost ≤ 0.25</td><td>Remove <code>could_be_Y</code>. Set <code>confirmed_by_audio</code>. Status <code>auto</code> if no other reason stays.</td></tr>
+<tr><td>Song X</td><td>Song X, audio margin &lt; 0.1</td><td>Add <code>audio_check_unsure</code>. Status <code>needs_review</code>.</td></tr>
+<tr><td>Song X</td><td>Song Y</td><td>Add <code>audio_check_says_Y</code>. Status <code>needs_review</code>.</td></tr>
+<tr><td>Any</td><td>Cost of song X &gt; 0.25</td><td>Add <code>audio_check_poor_match</code>. Status <code>needs_review</code>.</td></tr>
+<tr><td>Song X not in the lesson plan</td><td>Any</td><td>Add <code>not_in_lesson_plan</code>. Status <code>needs_review</code>.</td></tr>
+</table></div>
+<p>The audio check removes only the <code>could_be_*</code> reasons. It does not remove other reasons, for example <code>few_notes_matched</code> or <code>left_hand_only</code>.</p>
+
+<h3>6.5 Teacher check</h3>
+<p>A teacher examines each clip with <code>needs_review</code>. The teacher can confirm the song, select a different song, move the start and the end, or mark the clip as "teacher playing", "not a performance" or "other song". The teacher then sets <code>status</code> to <code>confirmed</code>, <code>adjusted</code> or <code>rejected</code>.</p>
+<div class="callout note"><b class="lbl">NOTE</b><p>The review screen for clips is not built yet. Until it is built, the teacher can use the JSON record and the clip files.</p></div>
+</section>
+
+<section id="procC">
+<h2>7 Procedure C: teacher or student, and the attempt to assess</h2>
+<h3>7.1 Best solution: separate tracks</h3>
+<p>If the meeting tool records one track for each participant, run <code>ras segment</code> on the student track only. Then the teacher's playing is not in the input. Ask the client for this first.</p>
+
+<h3>7.2 Sound-source groups <span class="tag new">new</span></h3>
+<p>In an online class, the teacher and the student play different instruments in different rooms. Each sound goes through a different microphone and a different codec. RAS uses this difference:</p>
+<ol class="steps">
+  <li>For each clip, calculate a signature: the spectral shape of the loud frames, the upper band edge, and the noise floor (<code>signature</code>).</li>
+  <li>Put the clips of one class into groups. Clips closer than 4.0 go into the same group (<code>group_sources</code>).</li>
+  <li>If a class has two or more groups, add <code>two_sound_sources_in_class</code> to each clip.</li>
+  <li>If you have teacher signatures from other classes, mark the clips near them as <code>source: "teacher"</code>. Set <code>needs_review</code> with the reason <code>sounds_like_teacher</code>.</li>
+</ol>
+<p>A teacher usually teaches many students. Thus the teacher's signature occurs in the classes of many students. A student's signature occurs only in that student's classes. Use this to find teacher signatures across the batch.</p>
+<div class="callout caution"><b class="lbl">CAUTION</b><p>The signature also changes with the notes that are played. The threshold of 4.0 comes from synthetic audio only. Calibrate it on real classes before you use <code>source</code> to remove clips.</p></div>
+
+<h3>7.3 Select the attempt to assess</h3>
+<p>For training data, keep all attempts. Each attempt becomes a clip. If the product needs one result for each song in each class, use <code>choose_for_assessment</code>:</p>
+<div class="tablewrap"><table>
+<tr><th>Policy</th><th>Rule</th><th>Use it when</th></tr>
+<tr><td><code>last_full</code> (default)</td><td>The last full attempt. Clips marked teacher or rejected are not used.</td><td>The student usually plays after the demonstration.</td></tr>
+<tr><td><code>best_match</code></td><td>The full attempt with the highest match score.</td><td>The client wants the best performance of the class.</td></tr>
+</table></div>
+<p>If no full attempt is available, the rule uses the partial attempts. Get the final rule from the client (Section 13).</p>
+</section>
+
+<section id="impl">
+<h2>8 Technical implementation</h2>
+
+<h3 id="existing">8.1 Existing modules</h3>
+<div class="tablewrap"><table>
+<tr><th>File</th><th>Function</th><th>Job</th></tr>
+<tr><td><code>ras/segment/classfile.py</code></td><td><code>annotate_class</code></td><td>Decode, transcribe (or load the transcript), find the clips, cut them, write the record.</td></tr>
+<tr><td></td><td><code>transcribe_long</code>, <code>merge_chunks</code></td><td>Pieces of 600 s with 10 s overlap; join at the center of the overlap.</td></tr>
+<tr><td></td><td><code>load_songs</code>, <code>student_id</code></td><td>Song models from a folder; hashed student identifier (salt <code>RAS_ID_SALT</code>).</td></tr>
+<tr><td><code>ras/segment/find.py</code></td><td><code>SegmentConfig</code></td><td>All thresholds (Section 9).</td></tr>
+<tr><td></td><td><code>song_model</code>, <code>melody_of_notes</code>, <code>intervals_of</code></td><td>Melody lines and steps of the song and of the transcript.</td></tr>
+<tr><td></td><td><code>drop_isolated</code>, <code>playing_regions</code></td><td>Remove isolated notes; split at silences.</td></tr>
+<tr><td></td><td><code>_attempts</code>, <code>_describe</code>, <code>find_clips</code></td><td>Search, remove, search again; margin, coverage, bars, review reasons.</td></tr>
+<tr><td><code>ras/segment/align.py</code></td><td><code>local_align</code></td><td>Smith-Waterman with a linear gap cost, one numpy row at a time.</td></tr>
+<tr><td><code>ras/segment/evaluate.py</code></td><td><code>evaluate</code></td><td>Compare the clips with teacher labels (overlap ≥ 0.5 and same song).</td></tr>
+<tr><td><code>ras/tools/cli.py</code></td><td><code>segment</code>, <code>segment-eval</code></td><td>Command-line commands.</td></tr>
+</table></div>
+
+<h3 id="algo">8.2 Algorithms</h3>
+<h4 id="sw">8.2.1 Local alignment of steps (built)</h4>
+<p><code>a</code> is the step sequence of a playing region. <code>b</code> is the step sequence of a song. The score matrix <code>H</code> starts at zero:</p>
+<div class="formula">H[i,j] = max( 0,
+             H[i−1,j−1] + (a[i] == b[j] ? +2 : −1),   ← match / mismatch
+             H[i−1,j] − 1,                             ← extra note in the performance
+             H[i,j−1] − 1 )                            ← missing note in the performance</div>
+<p>The cell with the highest value is the end of the best local alignment. A trace back to the first zero gives its start. <code>a0..a1</code> gives the notes of the attempt, thus the time window. <code>b0..b1</code> gives the bars of the song. <code>precision = matches / aligned columns</code>.</p>
+<h4 id="dtw">8.2.2 Subsequence DTW of the clip in the song (new)</h4>
+<p><code>X</code> is the CENS sequence of the clip (N frames, about 5.4 frames per second). <code>Y</code> is the CENS sequence of the rendered song (M frames). <code>C[n,m]</code> is the cosine distance between frame n of X and frame m of Y.</p>
+<div class="formula">D[0,m] = C[0,m]                       for all m   ← the clip can start anywhere in the song
+D[n,m] = min( D[n−2,m−1] + 2·C[n,m],             ← clip 2× slower than the song
+              D[n−1,m−2] +   C[n,m],             ← clip 2× faster than the song
+              D[n−1,m−1] +   C[n,m] )            ← same tempo
+cost   = min over m of D[N−1,m] / N               ← the clip can end anywhere in the song</div>
+<p>The step sizes limit the tempo ratio to 0.5–2. The weight 2 on the step (2,1) makes each clip frame count one time. A second pass with the song stretched 1.7 times covers slower students. In librosa: <code>librosa.sequence.dtw(X, Y, metric="cosine", subseq=True, step_sizes_sigma=[[2,1],[1,2],[1,1]], weights_mul=[2,1,1])</code>.</p>
+
+<h3 id="code">8.3 New modules (code)</h3>
+<p>Put each file in <code>ras/segment/</code>. The files use only packages that are in <code>.venv</code> now, except <code>prefilter.py</code>.</p>
+
+<h4>8.3.1 <code>hands.py</code>: bass line for left-hand attempts</h4>
+<div class="codebox"><div class="bar"><span>ras/segment/hands.py · 123 lines</span><button type="button" data-copy="code-hands-py">Copy</button></div><details open><summary>Show or hide the code</summary><pre><code id="code-hands-py">&quot;&quot;&quot;Find left-hand-only attempts with a bass-line model of each song (proposed: ras/segment/hands.py).
+
+The current splitter matches the top note of each chord (the melody), so an attempt played with the left
+hand alone is not found. This module matches the lowest left-hand note of each chord against the song&#x27;s
+left-hand line, then merges the result with the melody-line clips.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import numpy as np
+
+from ras.core.score.reference import Reference
+from ras.segment.find import (
+    Melody,
+    SegmentConfig,
+    SongModel,
+    _attempts,
+    find_clips,
+    intervals_of,
+    playing_regions,
+)
+from ras.types import PerfNote
+
+LH_SUFFIX = &quot;#lh&quot;
+SPLIT_PITCH = 60  # middle C: notes below it count as left hand
+
+
+def bass_model(song_id: str, ref: Reference, cfg: SegmentConfig | None = None,
+               split_pitch: int = SPLIT_PITCH) -&gt; SongModel | None:
+    &quot;&quot;&quot;The lowest left-hand note at each left-hand onset, or None when the song has no usable left hand.
+
+    Left hand = notes below `split_pitch`. When the loader keeps the staff of each note
+    (partitura note_array(include_staff=True)), use staff 2 instead.
+    &quot;&quot;&quot;
+    cfg = cfg or SegmentConfig()
+    lh = ref.notes[ref.notes[&quot;pitch&quot;] &lt; split_pitch]
+    if len(lh) == 0:
+        return None
+    keys = np.round(lh[&quot;onset_beat&quot;], 3)
+    pitch, measure = [], []
+    for k in np.unique(keys):
+        rows = np.flatnonzero(keys == k)
+        pitch.append(int(lh[&quot;pitch&quot;][rows].min()))
+        measure.append(int(lh[&quot;measure&quot;][rows[0]]))
+    if len(pitch) &lt; cfg.min_matches + 1:
+        return None
+    p = np.array(pitch)
+    return SongModel(song_id + LH_SUFFIX, p, np.array(measure), intervals_of(p, cfg.interval_clip))
+
+
+def bass_of_notes(notes: list[PerfNote], group_s: float = 0.07, split_pitch: int = SPLIT_PITCH) -&gt; Melody:
+    &quot;&quot;&quot;The lowest note of each chord that has a left-hand note (the mirror of find.melody_of_notes).
+
+    Chords with right-hand notes only are skipped, so in a both-hands attempt the line holds only the
+    left-hand onsets, as in bass_model.
+    &quot;&quot;&quot;
+    pitch, onset, offset, group = [], [], [], []
+
+    def flush():
+        low = min(m.pitch for m in group)
+        if low &lt; split_pitch:
+            pitch.append(low)
+            onset.append(min(m.onset for m in group))
+            offset.append(max(m.offset for m in group))
+
+    for n in sorted(notes, key=lambda n: (n.onset, n.pitch)):
+        if group and n.onset - group[0].onset &gt; group_s:
+            flush()
+            group = []
+        group.append(n)
+    if group:
+        flush()
+    return Melody(np.array(pitch, dtype=np.int32), np.array(onset), np.array(offset))
+
+
+def _overlap(a: dict, b: dict) -&gt; float:
+    &quot;&quot;&quot;Shared time of two clips, as a share of the shorter clip.&quot;&quot;&quot;
+    inter = max(0.0, min(a[&quot;end_s&quot;], b[&quot;end_s&quot;]) - max(a[&quot;start_s&quot;], b[&quot;start_s&quot;]))
+    shorter = min(a[&quot;end_s&quot;] - a[&quot;start_s&quot;], b[&quot;end_s&quot;] - b[&quot;start_s&quot;])
+    return inter / shorter if shorter &gt; 0 else 0.0
+
+
+def _strength(c: dict) -&gt; tuple:
+    return (c[&quot;matched_steps&quot;], c[&quot;match_score&quot;])
+
+
+def _flag(c: dict, reason: str) -&gt; None:
+    if reason not in c[&quot;review_reasons&quot;]:
+        c[&quot;review_reasons&quot;].append(reason)
+    c[&quot;status&quot;] = &quot;needs_review&quot;
+
+
+def find_clips_both_lines(notes: list[PerfNote], top_models: list[SongModel], bass_models: list[SongModel],
+                          cfg: SegmentConfig | None = None) -&gt; dict:
+    &quot;&quot;&quot;find.find_clips on the melody line, plus a search of the bass line. Each clip gets a `line` field:
+    &quot;top&quot; (melody only), &quot;bass&quot; (left hand only) or &quot;top+bass&quot; (both hands).&quot;&quot;&quot;
+    cfg = cfg or SegmentConfig()
+    out = find_clips(notes, top_models, cfg)
+    for c in out[&quot;clips&quot;]:
+        c[&quot;line&quot;] = &quot;top&quot;
+    if not bass_models:
+        return out
+    extra = []
+    for run in playing_regions(notes, cfg):
+        for b in _attempts(bass_of_notes(run, cfg.group_s), bass_models, cfg):
+            b[&quot;song_id&quot;] = b[&quot;song_id&quot;].removesuffix(LH_SUFFIX)
+            b[&quot;line&quot;] = &quot;bass&quot;
+            same = [c for c in out[&quot;clips&quot;] if _overlap(b, c) &gt; 0.5]
+            if any(c[&quot;song_id&quot;] == b[&quot;song_id&quot;] for c in same):
+                for c in same:
+                    if c[&quot;song_id&quot;] == b[&quot;song_id&quot;]:
+                        c[&quot;line&quot;] = &quot;top+bass&quot;
+                continue
+            if same:  # the two lines name different songs for the same stretch
+                rival = max(same, key=_strength)
+                _flag(rival, f&quot;bass_line_says_{b[&#x27;song_id&#x27;]}&quot;)
+                if _strength(b) &lt;= _strength(rival):
+                    continue
+            # left-hand lines of beginner songs are short and look alike: a teacher confirms each one
+            _flag(b, &quot;left_hand_only&quot;)
+            extra.append(b)
+    out[&quot;clips&quot;] = sorted(out[&quot;clips&quot;] + extra, key=lambda c: c[&quot;start_s&quot;])
+    return out
+</code></pre></details></div>
+
+<h4>8.3.2 <code>audio_check.py</code>: second opinion on the song</h4>
+<div class="codebox"><div class="bar"><span>ras/segment/audio_check.py · 122 lines</span><button type="button" data-copy="code-audio_check-py">Copy</button></div><details open><summary>Show or hide the code</summary><pre><code id="code-audio_check-py">&quot;&quot;&quot;Second opinion on the song of a clip, from the sound instead of the notes (proposed: ras/segment/audio_check.py).
+
+Each candidate song is rendered to audio and turned into chroma (CENS) features. The clip&#x27;s chroma is
+searched inside each song with subsequence DTW. A low cost means the clip sounds like a stretch of that
+song. This check does not use the transcription, so a transcription error cannot mislead it.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import librosa
+import numpy as np
+
+from ras.core.score.reference import Reference
+from ras.synth.render import render_notes
+from ras.types import PerfNote
+
+SR = 22050
+HOP = 2048  # about 10.8 chroma frames per second
+SMOOTH = 21  # CENS smoothing window in frames (about 2 s)
+DOWN = 2  # keep every 2nd frame: about 5.4 frames per second
+RATE = SR / HOP / DOWN
+STEPS = np.array([[2, 1], [1, 2], [1, 1]])  # the clip may be 0.5x to 2x the speed of the query
+WEIGHTS = np.array([2.0, 1.0, 1.0])  # (2,1) covers two query frames with one cell: count it twice
+
+
+def cens(y: np.ndarray) -&gt; np.ndarray:
+    c = librosa.feature.chroma_cens(y=y, sr=SR, hop_length=HOP, win_len_smooth=SMOOTH)[:, ::DOWN] + 1e-3
+    return c / np.linalg.norm(c, axis=0, keepdims=True)  # silent frames become flat, not zero
+
+
+def song_chroma(ref: Reference, hands: str = &quot;both&quot;, split_pitch: int = 60) -&gt; np.ndarray | None:
+    &quot;&quot;&quot;CENS of the song rendered at the score tempo (cache it per song and hand).
+
+    `hands` must be what the student played (&quot;right&quot;, &quot;left&quot; or &quot;both&quot;; from the clip&#x27;s `line`, see
+    hands.py). The other hand&#x27;s chords change the chroma a lot, so a one-hand clip compared with a
+    two-hand rendering can prefer the wrong song.
+    &quot;&quot;&quot;
+    rows = ref.notes
+    if hands == &quot;right&quot;:
+        rows = rows[rows[&quot;pitch&quot;] &gt;= split_pitch]
+    elif hands == &quot;left&quot;:
+        rows = rows[rows[&quot;pitch&quot;] &lt; split_pitch]
+    if len(rows) == 0:
+        return None
+    t0 = float(rows[&quot;onset_sec&quot;].min())
+    notes = [PerfNote(int(r[&quot;pitch&quot;]), float(r[&quot;onset_sec&quot;]) - t0,
+                      float(r[&quot;onset_sec&quot;] + r[&quot;duration_sec&quot;]) - t0, 80) for r in rows]
+    return cens(render_notes(notes, sr=SR, tail_s=0.5))
+
+
+LINE_TO_HANDS = {&quot;top&quot;: &quot;right&quot;, &quot;bass&quot;: &quot;left&quot;, &quot;top+bass&quot;: &quot;both&quot;}
+
+
+def _stretch(f: np.ndarray, factor: float) -&gt; np.ndarray:
+    &quot;&quot;&quot;Make a feature sequence `factor` times longer (the song played more slowly).&quot;&quot;&quot;
+    if factor == 1.0:
+        return f
+    n = f.shape[1]
+    x = np.linspace(0, n - 1, max(4, int(round(n * factor))))
+    out = np.vstack([np.interp(x, np.arange(n), row) for row in f])
+    return out / np.linalg.norm(out, axis=0, keepdims=True)
+
+
+def match_cost(clip: np.ndarray, song: np.ndarray, tempo_factors: tuple[float, ...] = (1.0, 1.7)) -&gt; float:
+    &quot;&quot;&quot;Mean cost of the best place for the WHOLE clip inside the song (lower is better).
+
+    An attempt is one stretch of the song, so the clip must fit inside the song from its first frame to its
+    last. Every song must explain the same frames, which keeps short and long songs comparable.
+    &quot;&quot;&quot;
+    n, best = clip.shape[1], np.inf
+    for f in tempo_factors:
+        Y = _stretch(song, f)
+        if Y.shape[1] &lt; n // 2 + 2:  # the steps allow a clip at most twice as long as the song
+            continue
+        D = librosa.sequence.dtw(X=clip, Y=Y, metric=&quot;cosine&quot;, subseq=True, step_sizes_sigma=STEPS,
+                                 weights_mul=WEIGHTS, backtrack=False)
+        best = min(best, float(np.min(D[-1, :]) / n))
+    return best
+
+
+def song_costs(audio: np.ndarray, sr: int, start_s: float, end_s: float, songs: dict[str, np.ndarray],
+               shifts: tuple[int, ...] = (0,)) -&gt; dict:
+    &quot;&quot;&quot;Rank the songs for one clip. `songs`: song_id -&gt; song_chroma(...). `shifts`: semitone shifts to try
+    (use range(12) only when students may use the keyboard&#x27;s transpose button).&quot;&quot;&quot;
+    a, b = max(0, int(start_s * sr)), int(end_s * sr)
+    y = audio[a:b] if sr == SR else librosa.resample(audio[a:b], orig_sr=sr, target_sr=SR)
+    clip = cens(y)
+    cost = {sid: round(min(match_cost(np.roll(clip, -k, axis=0), F) for k in shifts), 4)
+            for sid, F in songs.items()}
+    ranked = sorted(cost, key=cost.get)
+    top = cost[ranked[0]]
+    second = cost[ranked[1]] if len(ranked) &gt; 1 else np.inf
+    margin = (second - top) / second if np.isfinite(second) and second &gt; 0 else 1.0
+    return {&quot;best&quot;: ranked[0], &quot;costs&quot;: cost, &quot;margin&quot;: round(float(margin), 3)}
+
+
+def apply_audio_check(clip: dict, check: dict, max_cost: float = 0.25, min_margin: float = 0.10,
+                      confirm_margin: float = 0.30) -&gt; dict:
+    &quot;&quot;&quot;Add the check to the clip record. Thresholds are start values; calibrate them (Section 10).
+
+    - The check names another song, is unsure, or matches poorly: the clip goes to a teacher.
+    - The check agrees with a clear margin: it clears the note matcher&#x27;s &quot;could_be_&lt;song&gt;&quot; reasons (close
+      calls between songs that move by the same steps). It never clears any other reason.
+    &quot;&quot;&quot;
+    clip[&quot;audio_check&quot;] = check
+    agree = check[&quot;best&quot;] == clip[&quot;song_id&quot;]
+    poor = check[&quot;costs&quot;][clip[&quot;song_id&quot;]] &gt; max_cost
+    reasons = []
+    if not agree:
+        reasons.append(f&quot;audio_check_says_{check[&#x27;best&#x27;]}&quot;)
+    elif check[&quot;margin&quot;] &lt; min_margin:
+        reasons.append(&quot;audio_check_unsure&quot;)
+    if poor:
+        reasons.append(&quot;audio_check_poor_match&quot;)
+    if agree and not poor and check[&quot;margin&quot;] &gt;= confirm_margin:
+        clip[&quot;review_reasons&quot;] = [r for r in clip[&quot;review_reasons&quot;] if not r.startswith(&quot;could_be_&quot;)]
+        clip[&quot;confirmed_by_audio&quot;] = True
+    for r in reasons:
+        if r not in clip[&quot;review_reasons&quot;]:
+            clip[&quot;review_reasons&quot;].append(r)
+    clip[&quot;status&quot;] = &quot;needs_review&quot; if clip[&quot;review_reasons&quot;] else &quot;auto&quot;
+    return clip
+</code></pre></details></div>
+
+<h4>8.3.3 <code>source.py</code>: teacher or student</h4>
+<div class="codebox"><div class="bar"><span>ras/segment/source.py · 57 lines</span><button type="button" data-copy="code-source-py">Copy</button></div><details open><summary>Show or hide the code</summary><pre><code id="code-source-py">&quot;&quot;&quot;Tell the teacher&#x27;s playing from the student&#x27;s by the sound of the room and the microphone
+(proposed: ras/segment/source.py).
+
+In an online class the teacher and the student play different instruments in different rooms, and the
+call sends each through a different microphone and codec. The long-term spectrum of each clip carries
+that difference. Clips of one class are put into groups of the same sound source.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import librosa
+import numpy as np
+from scipy.cluster.hierarchy import fcluster, linkage
+
+N_MELS = 48
+
+
+def signature(audio: np.ndarray, sr: int, start_s: float, end_s: float) -&gt; np.ndarray:
+    &quot;&quot;&quot;Spectral shape (level removed) of the loud frames, plus the upper band edge and the noise floor.&quot;&quot;&quot;
+    y = audio[int(start_s * sr):int(end_s * sr)]
+    S = librosa.power_to_db(librosa.feature.melspectrogram(y=y, sr=sr, n_mels=N_MELS, fmax=sr / 2) + 1e-10)
+    frame_level = S.max(axis=0)
+    loud = S[:, frame_level &gt; np.percentile(frame_level, 50)]
+    shape = loud.mean(axis=1)
+    power = np.cumsum(10 ** (shape / 10))
+    band_edge = int(np.argmax(power &gt;= 0.99 * power[-1]))  # mel band below which 99 % of the power is
+    floor = (np.percentile(frame_level, 10) - np.percentile(frame_level, 90)) / 20.0
+    return np.concatenate([(shape - shape.mean()) / 10.0, [band_edge / N_MELS * 4, floor]])
+
+
+def group_sources(sigs: list[np.ndarray], max_distance: float = 4.0) -&gt; list[int]:
+    &quot;&quot;&quot;Group number for each clip. Clips closer than `max_distance` share a group. Start value; calibrate.&quot;&quot;&quot;
+    if len(sigs) &lt; 2:
+        return [0] * len(sigs)
+    Z = linkage(np.vstack(sigs), method=&quot;average&quot;, metric=&quot;euclidean&quot;)
+    return [int(x) - 1 for x in fcluster(Z, t=max_distance, criterion=&quot;distance&quot;)]
+
+
+def mark_sources(clips: list[dict], audio: np.ndarray, sr: int, teacher_sigs: list[np.ndarray] | None = None,
+                 max_distance: float = 4.0) -&gt; list[dict]:
+    &quot;&quot;&quot;Add `source_group` to each clip. With signatures of the teacher&#x27;s playing from other classes,
+    mark the group that sounds like the teacher as `source: &quot;teacher&quot;` (and send it to review).&quot;&quot;&quot;
+    sigs = [signature(audio, sr, c[&quot;start_s&quot;], c[&quot;end_s&quot;]) for c in clips]
+    groups = group_sources(sigs, max_distance)
+    for c, g, s in zip(clips, groups, sigs):
+        c[&quot;source_group&quot;] = g
+        c[&quot;source&quot;] = &quot;unknown&quot;
+        if teacher_sigs and min(float(np.linalg.norm(s - t)) for t in teacher_sigs) &lt; max_distance:
+            c[&quot;source&quot;] = &quot;teacher&quot;
+            if &quot;sounds_like_teacher&quot; not in c[&quot;review_reasons&quot;]:
+                c[&quot;review_reasons&quot;].append(&quot;sounds_like_teacher&quot;)
+            c[&quot;status&quot;] = &quot;needs_review&quot;
+    if len(set(groups)) &gt; 1:
+        for c in clips:
+            if &quot;two_sound_sources_in_class&quot; not in c[&quot;review_reasons&quot;]:
+                c[&quot;review_reasons&quot;].append(&quot;two_sound_sources_in_class&quot;)
+    return clips
+</code></pre></details></div>
+
+<h4>8.3.4 <code>choose.py</code>: lesson plan and attempt selection</h4>
+<div class="codebox"><div class="bar"><span>ras/segment/choose.py · 44 lines</span><button type="button" data-copy="code-choose-py">Copy</button></div><details open><summary>Show or hide the code</summary><pre><code id="code-choose-py">&quot;&quot;&quot;Use the client&#x27;s lesson plan and pick the attempt to assess (proposed: ras/segment/choose.py).&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import csv
+from pathlib import Path
+
+
+def load_lesson_plan(path: str | Path) -&gt; dict[str, list[str]]:
+    &quot;&quot;&quot;CSV with columns student,class_file,song_id (one row per song taught in that class).&quot;&quot;&quot;
+    plan: dict[str, list[str]] = {}
+    with open(path, newline=&quot;&quot;) as f:
+        for row in csv.DictReader(f):
+            plan.setdefault(f&quot;{row[&#x27;student&#x27;]}/{row[&#x27;class_file&#x27;]}&quot;, []).append(row[&quot;song_id&quot;].strip())
+    return plan
+
+
+def apply_lesson_plan(clips: list[dict], expected: list[str] | None) -&gt; list[dict]:
+    &quot;&quot;&quot;A clip whose song is not in the lesson plan goes to review. The plan never overrides the match.&quot;&quot;&quot;
+    if not expected:
+        return clips
+    for c in clips:
+        c[&quot;expected_song&quot;] = c[&quot;song_id&quot;] in expected
+        if not c[&quot;expected_song&quot;] and &quot;not_in_lesson_plan&quot; not in c[&quot;review_reasons&quot;]:
+            c[&quot;review_reasons&quot;].append(&quot;not_in_lesson_plan&quot;)
+            c[&quot;status&quot;] = &quot;needs_review&quot;
+    return clips
+
+
+def choose_for_assessment(clips: list[dict], song_id: str, policy: str = &quot;last_full&quot;) -&gt; dict | None:
+    &quot;&quot;&quot;The one attempt of `song_id` to assess when the product needs one result per class.
+
+    last_full  - the last full attempt (the student usually plays after the teacher&#x27;s demonstration)
+    best_match - the full attempt with the highest match score
+    Clips marked as the teacher&#x27;s, or rejected by a teacher, are never chosen.
+    &quot;&quot;&quot;
+    pool = [c for c in clips if c[&quot;song_id&quot;] == song_id and c.get(&quot;source&quot;) != &quot;teacher&quot;
+            and c[&quot;status&quot;] != &quot;rejected&quot;]
+    if not pool:
+        return None
+    full = [c for c in pool if c[&quot;coverage&quot;] == &quot;full&quot;] or pool
+    if policy == &quot;best_match&quot;:
+        return max(full, key=lambda c: (c[&quot;match_score&quot;], c[&quot;coverage_pct&quot;]))
+    return max(full, key=lambda c: c[&quot;start_s&quot;])
+</code></pre></details></div>
+
+<h4>8.3.5 <code>prefilter.py</code>: optional piano filter</h4>
+<div class="callout caution"><b class="lbl">CAUTION</b><p>This module is not tested. <code>panns_inference</code> is not installed in <code>.venv</code>. Examine the licence of the model weights before you install it.</p></div>
+<div class="codebox"><div class="bar"><span>ras/segment/prefilter.py · 43 lines</span><button type="button" data-copy="code-prefilter-py">Copy</button></div><details open><summary>Show or hide the code</summary><pre><code id="code-prefilter-py">&quot;&quot;&quot;Optional: find the piano parts of a class before transcription (proposed: ras/segment/prefilter.py).
+
+Uses the PANNs sound-event model (pip install panns_inference; code MIT, check the licence of the weights).
+Only the returned regions go to Transkun, which cuts GPU time when most of a class is talking.
+Not tested in this repository yet.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import numpy as np
+
+PANNS_SR = 32000
+FRAMES_PER_S = 100  # PANNs hop of 320 samples at 32 kHz
+
+
+def piano_regions(audio_32k: np.ndarray, device: str = &quot;cpu&quot;, threshold: float = 0.2,
+                  max_gap_s: float = 6.0, min_len_s: float = 8.0, pad_s: float = 3.0,
+                  block_s: float = 60.0) -&gt; list[tuple[float, float]]:
+    &quot;&quot;&quot;(start_s, end_s) of the parts with piano. Start values; calibrate on labelled classes.&quot;&quot;&quot;
+    from panns_inference import SoundEventDetection, labels
+
+    sed = SoundEventDetection(checkpoint_path=None, device=device)
+    cols = [labels.index(&quot;Piano&quot;), labels.index(&quot;Keyboard (musical)&quot;)]
+    block = int(block_s * PANNS_SR)
+    prob = []
+    for a in range(0, len(audio_32k), block):
+        seg = audio_32k[a:a + block]
+        n = len(seg)
+        if n &lt; block:
+            seg = np.pad(seg, (0, block - n))
+        out = sed.inference(seg[None, :].astype(np.float32))[0]  # (frames, 527)
+        prob.append(out[: int(np.ceil(n / 320)), cols].max(axis=1))
+    p = np.concatenate(prob)
+    seconds = len(p) // FRAMES_PER_S
+    per_s = np.median(p[: seconds * FRAMES_PER_S].reshape(seconds, FRAMES_PER_S), axis=1)
+    regions: list[list[float]] = []
+    for t in np.flatnonzero(per_s &gt; threshold):
+        if regions and t - regions[-1][1] &lt;= max_gap_s:
+            regions[-1][1] = t + 1
+        else:
+            regions.append([t, t + 1])
+    total = len(audio_32k) / PANNS_SR
+    return [(max(0.0, a - pad_s), min(total, b + pad_s)) for a, b in regions if b - a &gt;= min_len_s]
+</code></pre></details></div>
+
+<h3 id="wiring">8.4 Integration</h3>
+<p>Put <code>wiring.py</code> in <code>ras/segment/</code>. Then make these changes:</p>
+<ol class="steps">
+  <li>In <code>load_songs</code>, also return the <code>Reference</code> of each song. <code>SongLibrary</code> needs it.</li>
+  <li>In <code>annotate_class</code>, replace <code>found = find_clips(notes, songs, cfg)</code> with <code>found = find_and_check(notes, audio, SR, lib, expected, teacher_sigs)</code>. <code>audio</code> is the 44.1 kHz signal that is already decoded.</li>
+  <li>In <code>ras segment</code>, add the options <code>--lesson-plan</code> (CSV) and <code>--no-audio-check</code>.</li>
+  <li>When the loader keeps staves (partitura <code>note_array(include_staff=True)</code>), use staff 2 for the left hand in place of <code>pitch &lt; 60</code>.</li>
+</ol>
+<div class="codebox"><div class="bar"><span>ras/segment/wiring.py · 45 lines</span><button type="button" data-copy="code-wiring-py">Copy</button></div><details open><summary>Show or hide the code</summary><pre><code id="code-wiring-py">&quot;&quot;&quot;Proposed wiring for ras/segment/classfile.py: one call that replaces `find_clips(notes, songs, cfg)`
+inside annotate_class(), and adds the bass line, the audio check, the sound-source groups and the
+lesson plan to every clip.&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import numpy as np
+
+from ras.core.score.reference import Reference
+from ras.segment.audio_check import LINE_TO_HANDS, apply_audio_check, song_chroma, song_costs
+from ras.segment.choose import apply_lesson_plan
+from ras.segment.find import SegmentConfig, SongModel
+from ras.segment.hands import bass_model, find_clips_both_lines
+from ras.segment.source import mark_sources
+
+
+class SongLibrary:
+    &quot;&quot;&quot;The references, their melody and bass models, and cached chroma. Build it once per run.&quot;&quot;&quot;
+
+    def __init__(self, refs: dict[str, Reference], top: list[SongModel], cfg: SegmentConfig | None = None):
+        self.cfg = cfg or SegmentConfig()
+        self.refs, self.top = refs, top
+        self.bass = [m for m in (bass_model(s, r, self.cfg) for s, r in refs.items()) if m]
+        self._chroma: dict[tuple[str, str], np.ndarray | None] = {}
+
+    def chroma(self, hands: str) -&gt; dict[str, np.ndarray]:
+        out = {}
+        for sid, ref in self.refs.items():
+            if (sid, hands) not in self._chroma:
+                self._chroma[(sid, hands)] = song_chroma(ref, hands)
+            if self._chroma[(sid, hands)] is not None:  # None: the song has no notes for that hand
+                out[sid] = self._chroma[(sid, hands)]
+        return out
+
+
+def find_and_check(notes, audio: np.ndarray, sr: int, lib: SongLibrary, expected_songs: list[str] | None = None,
+                   teacher_sigs: list[np.ndarray] | None = None) -&gt; dict:
+    found = find_clips_both_lines(notes, lib.top, lib.bass, lib.cfg)
+    for clip in found[&quot;clips&quot;]:
+        feats = lib.chroma(LINE_TO_HANDS[clip[&quot;line&quot;]])
+        if clip[&quot;song_id&quot;] in feats:
+            apply_audio_check(clip, song_costs(audio, sr, clip[&quot;start_s&quot;], clip[&quot;end_s&quot;], feats))
+    mark_sources(found[&quot;clips&quot;], audio, sr, teacher_sigs)
+    apply_lesson_plan(found[&quot;clips&quot;], expected_songs)
+    return found
+</code></pre></details></div>
+
+<h3 id="record">8.5 Output record</h3>
+<p>The record stays as described in <code>docs/CLASS_RECORDINGS.md</code>. The new modules add these keys to each clip:</p>
+<pre><code>{
+  "clip_id": "s_3f9a1c02_class_1_02", "song_id": "mary",
+  "start_s": 1834.6, "end_s": 1857.3, "clip_start_s": 1832.6, "clip_end_s": 1859.3, "assess_start_s": 2.0,
+  "match_score": 0.92, "matched_steps": 24, "coverage": "full", "coverage_pct": 96.0, "song_bars": [1, 8],
+  "margin": 0.17,
+  "line": "top",                                   // new: top | bass | top+bass  (right, left, both hands)
+  "audio_check": {                                 // new
+    "best": "mary", "margin": 0.613,
+    "costs": {"mary": 0.0328, "ode_to_joy": 0.0847, "au_clair": 0.1692, "frere_jacques": 0.1765, "twinkle": 0.1977}
+  },
+  "confirmed_by_audio": true,                      // new: the audio check removed "could_be_twinkle"
+  "source_group": 0, "source": "unknown",          // new: unknown | teacher
+  "expected_song": true,                           // new: the song is in the lesson plan
+  "status": "auto", "review_reasons": [], "reviewer": null
+}</code></pre>
+
+<h3 id="tests">8.6 Tests to add</h3>
+<p>Put these tests in <code>tests/test_segment.py</code>. Use the existing helpers <code>perform</code> and <code>clutter</code>.</p>
+<div class="tablewrap"><table>
+<tr><th>Test</th><th>Expected result</th></tr>
+<tr><td>Left-hand-only Twinkle</td><td>One clip, <code>line = "bass"</code>, <code>needs_review</code> with <code>left_hand_only</code>. Change <code>test_left_hand_alone_is_not_recognised</code>.</td></tr>
+<tr><td>Both-hands Twinkle</td><td><code>line = "top+bass"</code>; no extra clip.</td></tr>
+<tr><td>Right-hand clip, audio check with right-hand rendering</td><td>The correct song for Twinkle, Mary, Ode to Joy and Au Clair, at tempos 0.6–1.0.</td></tr>
+<tr><td>Audio check names another song</td><td><code>needs_review</code> with <code>audio_check_says_&lt;song&gt;</code>.</td></tr>
+<tr><td>Audio check agrees with a clear margin</td><td><code>could_be_*</code> removed, other reasons kept.</td></tr>
+<tr><td>Two sound sources in one class</td><td>Two groups; the two clips of the same source are in one group.</td></tr>
+<tr><td>Song not in the lesson plan</td><td><code>needs_review</code> with <code>not_in_lesson_plan</code>; the song does not change.</td></tr>
+<tr><td><code>choose_for_assessment</code></td><td>Never a teacher clip; the last full attempt for <code>last_full</code>.</td></tr>
+</table></div>
+</section>
+
+<section id="params">
+<h2>9 Parameters</h2>
+<p>All values are start values. Tune them with the procedure in Section 10.</p>
+<div class="tablewrap"><table>
+<tr><th>Parameter</th><th>Value</th><th>Where</th><th>If you increase it</th></tr>
+<tr><td><code>chunk_s</code> / overlap</td><td>600 s / 10 s</td><td>CLI, <code>transcribe_long</code></td><td>Fewer pieces; more GPU memory.</td></tr>
+<tr><td><code>neighbour_s</code>, <code>min_neighbours</code></td><td>4.0 s, 3</td><td><code>SegmentConfig</code></td><td>More talk notes stay (<code>neighbour_s</code>); more slow notes go (<code>min_neighbours</code>).</td></tr>
+<tr><td><code>region_gap_s</code></td><td>6.0 s</td><td><code>SegmentConfig</code></td><td>Fewer, longer regions. Long pauses stay in one region.</td></tr>
+<tr><td><code>group_s</code></td><td>0.07 s</td><td><code>SegmentConfig</code></td><td>Broken chords become one chord.</td></tr>
+<tr><td><code>match</code> / <code>mismatch</code> / <code>gap</code></td><td>+2 / −1 / −1</td><td><code>SegmentConfig</code></td><td>A higher mismatch or gap cost gives shorter, more exact alignments.</td></tr>
+<tr><td><code>min_matches</code>, <code>min_precision</code></td><td>8, 0.6</td><td><code>SegmentConfig</code></td><td>Fewer false clips; more short attempts missed.</td></tr>
+<tr><td><code>review_matches</code>, <code>review_precision</code>, <code>review_margin</code></td><td>12, 0.75, 0.3</td><td><code>SegmentConfig</code></td><td>More clips go to a teacher.</td></tr>
+<tr><td><code>full_coverage</code></td><td>0.85</td><td><code>SegmentConfig</code></td><td>Fewer attempts are <code>full</code>.</td></tr>
+<tr><td><code>clip_pad_s</code>, <code>max_clip_s</code></td><td>2.0 s, 300 s</td><td><code>SegmentConfig</code></td><td><code>max_clip_s</code> must not be more than the assessment limit.</td></tr>
+<tr><td><code>SPLIT_PITCH</code></td><td>60 (middle C)</td><td><code>hands.py</code></td><td>More notes count as left hand.</td></tr>
+<tr><td><code>HOP</code>, <code>SMOOTH</code>, <code>DOWN</code></td><td>2048, 21, 2 (about 5.4 frames/s)</td><td><code>audio_check.py</code></td><td>More smoothing: more tempo tolerance, less detail.</td></tr>
+<tr><td><code>tempo_factors</code></td><td>(1.0, 1.7)</td><td><code>match_cost</code></td><td>Add 2.5 for very slow students; this doubles the time.</td></tr>
+<tr><td><code>max_cost</code>, <code>min_margin</code>, <code>confirm_margin</code></td><td>0.25, 0.10, 0.30</td><td><code>apply_audio_check</code></td><td>A higher <code>confirm_margin</code> removes fewer <code>could_be_*</code> reasons.</td></tr>
+<tr><td><code>max_distance</code></td><td>4.0</td><td><code>source.py</code></td><td>Fewer groups; teacher and student can join one group.</td></tr>
+<tr><td>Piano filter <code>threshold</code></td><td>0.2</td><td><code>prefilter.py</code></td><td>Less audio to transcribe; more attempts can be lost.</td></tr>
+</table></div>
+</section>
+
+<section id="calib">
+<h2>10 Calibration and acceptance</h2>
+<h3>10.1 Get labels</h3>
+<ol class="steps">
+  <li>Select five or more real classes. Include a both-hands, a one-hand and a teacher-demonstration class.</li>
+  <li>Ask a teacher to write the song, start time and end time of each attempt.</li>
+  <li>Write the labels as JSON: <code>[{"song_id": "twinkle", "start_s": 612.0, "end_s": 668.5}]</code>.</li>
+  <li>Add <code>"who": "teacher"</code> or <code>"who": "student"</code> to each label. Section 7 needs it.</li>
+</ol>
+<h3>10.2 Measure</h3>
+<ol class="steps">
+  <li>Run <code>ras segment</code> on the labelled classes.</li>
+  <li>Run <code>ras segment-eval &lt;class&gt;.json labels.json</code> for each class.</li>
+  <li>Record the five values: attempts found (%), wrong song, false clips per hour, median start error, median end error.</li>
+  <li>Also record the share of clips with <code>needs_review</code>. This is the teacher work load.</li>
+  <li>Also record how often <code>source</code> agrees with <code>who</code>.</li>
+</ol>
+<h3>10.3 Tune</h3>
+<ol class="steps">
+  <li>Change one parameter at a time.</li>
+  <li>Use the saved transcripts. Do not transcribe again.</li>
+  <li>Keep the value that gives the fewest missed attempts with an acceptable number of false clips.</li>
+  <li>Set <code>confirm_margin</code> to the lowest value that gives no wrong song in the clips that the audio check confirmed.</li>
+  <li>Write the final values and the measured results in <code>docs/CLASS_RECORDINGS.md</code>.</li>
+</ol>
+<div class="callout note"><b class="lbl">NOTE</b><p>The targets are not agreed with the client yet. Do not promise an accuracy before you measure it on real classes.</p></div>
+</section>
+
+<section id="fault">
+<h2>11 Fault isolation</h2>
+<div class="tablewrap"><table>
+<tr><th>Symptom</th><th>Possible cause</th><th>Action</th></tr>
+<tr><td>No clips in a class that has playing</td><td>The song has no reference. Or the student played the left hand only.</td><td>Make sure that the reference is in <code>songs/</code>. Install <code>hands.py</code>.</td></tr>
+<tr><td>No clips; few notes in <code>notes.json</code></td><td>The call reduced the piano level. Or the piano filter removed the attempt.</td><td>Listen to the class. Turn off the filter. Examine the level normalization.</td></tr>
+<tr><td>Many false clips in talk</td><td><code>min_neighbours</code> is too low for this audio.</td><td>Increase <code>min_neighbours</code> or <code>min_matches</code>. Measure again (Section 10).</td></tr>
+<tr><td>One clip holds two attempts</td><td>The pause between them is shorter than <code>region_gap_s</code> and the student did not restart from the first notes.</td><td>Decrease <code>region_gap_s</code>. Or let the teacher adjust the clip.</td></tr>
+<tr><td>Many <code>could_be_*</code> reasons</td><td>The songs move by the same steps.</td><td>Install the audio check. Get the lesson plan.</td></tr>
+<tr><td>Audio check names the wrong song for a one-hand clip</td><td>The song was rendered with both hands.</td><td>Make sure that <code>LINE_TO_HANDS[clip["line"]]</code> sets the hands.</td></tr>
+<tr><td>Audio check cost is <code>inf</code></td><td>The clip is more than 2 × 1.7 times longer than the song (very slow, or a repeat that was not split).</td><td>Add a larger tempo factor. Examine the clip.</td></tr>
+<tr><td>Teacher demonstrations are assessed</td><td>No separate tracks and no teacher signature.</td><td>Ask for separate tracks (7.1). Collect teacher signatures (7.2).</td></tr>
+<tr><td><code>clip_cut_at_5_min</code></td><td>Two attempts or a very slow attempt in one clip.</td><td>A teacher splits the clip.</td></tr>
+<tr><td>A run transcribes again although a transcript exists</td><td>The transcriber version changed (new weights).</td><td>Correct behaviour. The cache key is the transcriber version.</td></tr>
+</table></div>
+</section>
+
+<section id="results">
+<h2>12 Smoke-test results (synthetic data)</h2>
+<p>The new modules were run against the RAS code in <code>.venv</code> on 2026-11-10. The songs and the audio are synthetic (<code>ras.synth</code>).</p>
+<div class="tablewrap"><table>
+<tr><th>Test</th><th>Result</th></tr>
+<tr><td>Both-hands Twinkle, left-hand Twinkle, right-hand Au Clair in one class</td><td>3 of 3 found. Lines <code>top+bass</code>, <code>bass</code>, <code>top</code>. The left-hand clip has <code>needs_review</code> (<code>few_notes_matched</code>, <code>left_hand_only</code>).</td></tr>
+<tr><td>Four right-hand attempts at tempo 0.6–1.0, 2 wrong notes each, reverb, noise, low-pass</td><td>4 of 4 at the correct place (start error &lt; 0.5 s). Notes: 3 of 4 got <code>could_be_*</code>. Audio check: 4 of 4 correct, margin 0.49–0.78. After the audio check, 0 of 4 needed review.</td></tr>
+<tr><td>Both-hands Twinkle at tempo 0.75, both-hands rendering</td><td>Correct, margin 0.73.</td></tr>
+<tr><td>Same check, right-hand clip with both-hands rendering (before the correction)</td><td>Wrong song (Ode to Joy). This is the cause of the WARNING in 6.3.</td></tr>
+<tr><td>Teacher (2 clips, 2 songs) and student (1 clip, other room and microphone)</td><td>Distances: teacher–teacher 2.9, teacher–student 6.5 and 7.5. Groups correct at <code>max_distance</code> 4.0.</td></tr>
+<tr><td>Lesson plan and <code>choose_for_assessment</code></td><td>The unplanned song went to review. The teacher clip was not selected. The last full attempt was selected.</td></tr>
+<tr><td>Time of the audio check</td><td>About 2.4 s for each clip with 5 songs (Intel laptop CPU).</td></tr>
+</table></div>
+<div class="callout warning"><b class="lbl">WARNING</b><p>These results come from a simple synthesizer and synthetic noise. They do not show the accuracy on real TalentGum classes. Do the calibration in Section 10 before you trust any value.</p></div>
+</section>
+
+<section id="open">
+<h2>13 Open items</h2>
+<div class="tablewrap"><table>
+<tr><th>Item</th><th>Owner</th><th>Effect</th></tr>
+<tr><td>Reference files of Twinkle, Mary, Happy Birthday and Believer</td><td>Client</td><td>RAS cannot find these songs now.</td></tr>
+<tr><td>Separate participant tracks: possible or not</td><td>Client</td><td>Decides if Section 7.2 is necessary.</td></tr>
+<tr><td>Lesson plan for each class</td><td>Client</td><td>Section 6.1.</td></tr>
+<tr><td>Rule for teacher demonstrations and for the attempt to assess</td><td>Client</td><td>Section 7.3 policy.</td></tr>
+<tr><td>Hand rule, and left-hand parts in the references</td><td>Client</td><td>The bass line needs a left-hand reference. The Ode to Joy reference has the right hand only.</td></tr>
+<tr><td>Five or more labelled classes</td><td>Client teachers</td><td>Section 10.</td></tr>
+<tr><td>Transkun time on the GPU for one real class</td><td>RAS team</td><td>Batch plan; decides if the piano filter is necessary.</td></tr>
+<tr><td>Review screen for clips</td><td>RAS team</td><td>Section 6.5.</td></tr>
+<tr><td>"Score only the part played" mode for partial clips</td><td>RAS team</td><td>A partial clip is now scored as if the rest of the song is missing.</td></tr>
+</table></div>
+</section>
+
+<section id="refs">
+<h2>14 References</h2>
+<ul>
+  <li><code>docs/CLASS_RECORDINGS.md</code>: plan, record format and first synthetic trial of <code>ras segment</code>.</li>
+  <li><code>docs/HANDOFF.md</code>: client facts (songs, recordings, hands, limits).</li>
+  <li>Transkun: Y. Yan and Z. Duan, "Scoring intervals using non-hierarchical transformer for automatic piano transcription", ISMIR 2024. github.com/Yujia-Yan/Transkun.</li>
+  <li>M. Müller, <i>Fundamentals of Music Processing</i>, 2nd ed., Springer, 2021: chroma, CENS, DTW and subsequence DTW (chapters 3 and 7).</li>
+  <li>T. F. Smith and M. S. Waterman, "Identification of common molecular subsequences", <i>J. Mol. Biol.</i> 147, 1981.</li>
+  <li>librosa: <code>librosa.feature.chroma_cens</code>, <code>librosa.sequence.dtw</code>.</li>
+  <li>Q. Kong et al., "PANNs: Large-scale pretrained audio neural networks for audio pattern recognition", IEEE/ACM TASLP 28, 2020.</li>
+  <li>ASD-STE100, Simplified Technical English, ASD (AeroSpace, Security and Defence Industries Association of Europe).</li>
+</ul>
+<footer>RAS-TD-SEG-001 Rev A · 2026-11-10 · Generated from the tested module files. The code blocks are the files that passed the smoke test.</footer>
+</section>
+</main>
+</div>
+<script>
+(function(){
+  var root=document.documentElement, btn=document.getElementById('themeToggle');
+  try{var saved=localStorage.getItem('ras-doc-theme'); if(saved){root.setAttribute('data-theme',saved);}}catch(e){}
+  btn.addEventListener('click',function(){
+    var cur=root.getAttribute('data-theme');
+    if(!cur){cur=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}
+    var next=cur==='dark'?'light':'dark';
+    root.setAttribute('data-theme',next);
+    try{localStorage.setItem('ras-doc-theme',next);}catch(e){}
+  });
+  document.querySelectorAll('.codebox button[data-copy]').forEach(function(b){
+    b.addEventListener('click',function(){
+      var code=document.getElementById(b.getAttribute('data-copy')).innerText;
+      function done(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy';},1500);}
+      if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(code).then(done,function(){});}
+      else{var t=document.createElement('textarea');t.value=code;document.body.appendChild(t);t.select();try{document.execCommand('copy');done();}catch(e){}document.body.removeChild(t);}
+    });
+  });
+})();
+</script>
+</body>
+</html>

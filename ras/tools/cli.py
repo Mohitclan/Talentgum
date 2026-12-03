@@ -526,14 +526,34 @@ def segment(
     keep_names: bool = typer.Option(False, help="Use folder names instead of hashed student ids"),
     reuse: bool = typer.Option(True, help="Reuse a saved transcript instead of transcribing again"),
     chunk_s: float = typer.Option(600.0, help="Transcribe in pieces of this many seconds"),
+    prefilter: bool = typer.Option(False, help="Match the songs' sound first and transcribe only where a song may "
+                                               "be played in full (much faster; misses attempts abandoned early)"),
 ):
     """Cut long class recordings into one clip per song attempt, and write an annotation for each class."""
     from ras.core.transcribe import get_transcriber
-    from ras.segment import annotate_class, load_songs
-    from ras.segment.classfile import AUDIO_EXTS
+    from ras.segment import annotate_class, load_song_chromas, load_songs
 
     models = load_songs(songs)
+    chromas = load_song_chromas(songs) if prefilter else None
     console.print(f"{len(models)} songs: {', '.join(m.song_id for m in models)}")
+    work = _class_files(classes)
+    tr = get_transcriber(transcriber)
+    review = 0
+    for k, (f, student) in enumerate(work, 1):
+        rec = annotate_class(f, models, tr, out, student=student, keep_names=keep_names, cut_clips=clips,
+                             chunk_s=chunk_s, reuse=reuse, log=lambda m: console.print(f"  [dim]{m}[/dim]"),
+                             prefilter=chromas)
+        n_review = sum(c["status"] == "needs_review" for c in rec["clips"])
+        review += n_review
+        console.print(f"[{k}/{len(work)}] {f.name}: {rec['duration_s'] / 60:.0f} min, {len(rec['clips'])} clips "
+                      f"({n_review} to check) in {rec['seconds_taken']:.0f} s")
+    console.print(f"Annotations in {out}. {review} clip(s) need a teacher's check.")
+
+
+def _class_files(classes: list[Path]) -> list[tuple[Path, str]]:
+    """(recording, student folder name) for each file, or each file in one sub-folder per student."""
+    from ras.segment.classfile import AUDIO_EXTS
+
     work: list[tuple[Path, str]] = []
     for c in classes:
         if c.is_dir():
@@ -544,16 +564,39 @@ def segment(
             work.append((c, c.parent.name))
     if not work:
         raise typer.BadParameter("no audio files found")
-    tr = get_transcriber(transcriber)
-    review = 0
-    for k, (f, student) in enumerate(work, 1):
-        rec = annotate_class(f, models, tr, out, student=student, keep_names=keep_names, cut_clips=clips,
-                             chunk_s=chunk_s, reuse=reuse, log=lambda m: console.print(f"  [dim]{m}[/dim]"))
-        n_review = sum(c["status"] == "needs_review" for c in rec["clips"])
-        review += n_review
-        console.print(f"[{k}/{len(work)}] {f.name}: {rec['duration_s'] / 60:.0f} min, {len(rec['clips'])} clips "
-                      f"({n_review} to check) in {rec['seconds_taken']:.0f} s")
-    console.print(f"Annotations in {out}. {review} clip(s) need a teacher's check.")
+    return work
+
+
+@app.command("find-songs")
+def find_songs_cmd(
+    classes: list[Path] = typer.Argument(..., exists=True,
+                                         help="Class recordings, or folders with one sub-folder per student"),
+    songs: Path = typer.Option(..., "--songs", exists=True, file_okay=False,
+                               help="Folder of MXL/MIDI files; each file name is the song id"),
+    out: Path = typer.Option(Path("data/classes/songs_found.csv"), help="CSV, one row per possible full play"),
+    cut: Optional[Path] = typer.Option(None, help="Also write a clip of each accepted play into this folder"),
+    workers: int = typer.Option(1, help="Recordings decoded in parallel"),
+    cache: Path = typer.Option(Path("data/classes/chroma_cache"), help="Saved sound features, for fast reruns"),
+    keep_names: bool = typer.Option(False, help="Use folder names instead of hashed student ids"),
+    all_keys: bool = typer.Option(True, help="Also look for each song played in another key"),
+):
+    """Quick CPU-only index of where each song is played in full, by matching the songs' sound
+    (no transcription). Rows marked accepted=False are near misses to check by ear."""
+    from ras.segment import ChromaConfig, load_song_chromas
+    from ras.segment.scan import cut as cut_clips
+    from ras.segment.scan import scan, write_csv
+
+    cfg = ChromaConfig() if all_keys else ChromaConfig(keys=(0,))
+    refs = load_song_chromas(songs, cfg)
+    console.print(f"{len(refs)} songs: {', '.join(refs)}")
+    rows = scan(_class_files(classes), refs, cfg, cache=cache, workers=workers, keep_names=keep_names,
+                log=console.print)
+    if cut:
+        cut_clips(rows, cut, cfg)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    write_csv(rows, out)
+    console.print(f"{sum(r['accepted'] for r in rows)} full plays and {sum(not r['accepted'] for r in rows)} "
+                  f"near misses in {out}")
 
 
 @app.command("segment-eval")
