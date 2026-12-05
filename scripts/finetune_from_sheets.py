@@ -144,8 +144,11 @@ class _Keep:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--sheets", nargs="+", type=Path, required=True)
-    ap.add_argument("--classes", nargs="+", type=Path, required=True)
+    ap.add_argument("--sheets", nargs="+", type=Path)
+    ap.add_argument("--classes", nargs="+", type=Path)
+    ap.add_argument("--from-clips", type=Path,
+                    help="Relabel the clips an earlier build already cut (its folder, e.g. data/finetune_talentgum): "
+                         "same clips and validation students, no sheets or class recordings needed")
     ap.add_argument("--songs", type=Path, required=True)
     ap.add_argument("--out", type=Path, default=Path("data/finetune_talentgum_v2"))
     ap.add_argument("--labels", choices=("heard", "score"), default="heard",
@@ -158,6 +161,10 @@ def main() -> None:
     ap.add_argument("--limit", type=int, default=0, help="Only the first N clips (for a timing test)")
     ap.add_argument("--rubric", type=Path, default=Path("data/rubrics/talentgum_beginner_v1.json"))
     args = ap.parse_args()
+    if not args.from_clips and not (args.sheets and args.classes):
+        ap.error("give --sheets and --classes, or --from-clips")
+
+    import shutil
 
     import pretty_midi
 
@@ -174,10 +181,18 @@ def main() -> None:
     refs = {p.stem: select_hands(load_reference(p), rubric.options.hands)
             for p in sorted(args.songs.iterdir()) if p.suffix.lower() in (".mxl", ".mid", ".midi", ".xml")}
 
-    clips = read_sheets(args.sheets, args.min_score)
-    students = sorted({c["student"] for c in clips})
-    rng = np.random.default_rng(0)
-    val = set(rng.choice(students, max(1, round(len(students) * args.val_fraction)), replace=False).tolist())
+    if args.from_clips:
+        with (args.from_clips / "clips_log.csv").open() as f:
+            clips = [{"student": r["student"], "video": r["video"], "song": r["song"], "start_s": float(r["start_s"]),
+                      "end_s": float(r["end_s"]), "split": r["split"]}
+                     for r in csv.DictReader(f) if r["kept"] == "True"]
+        students = sorted({c["student"] for c in clips})
+        val = {c["student"] for c in clips if c["split"] == "validation"}
+    else:
+        clips = read_sheets(args.sheets, args.min_score)
+        students = sorted({c["student"] for c in clips})
+        rng = np.random.default_rng(0)
+        val = set(rng.choice(students, max(1, round(len(students) * args.val_fraction)), replace=False).tolist())
     if args.limit:
         clips = clips[: args.limit]
     print(f"{len(clips)} clips from {len(students)} students; validation students: {sorted(val)}", flush=True)
@@ -202,13 +217,20 @@ def main() -> None:
         row = {"name": name, "student": c["student"], "video": c["video"], "song": c["song"],
                "start_s": c["start_s"], "end_s": c["end_s"], "split": split, "kept": False, "reason": "",
                "correct_frac": "", "n_labels": "", "duration": ""}
-        src = find_class(args.classes, c["student"], c["video"])
+        if args.from_clips:
+            src = args.from_clips / "audio" / f"{name}.wav"
+            src = src if src.exists() else None
+        else:
+            src = find_class(args.classes, c["student"], c["video"])
         if src is None or c["song"] not in refs:
             row["reason"] = "no_audio" if src is None else "no_song_file"
         else:
             wav = out / "clips" / f"{name}.wav"
             try:
-                cut(src, c["start_s"], c["end_s"], wav)
+                if args.from_clips:
+                    shutil.copyfile(src, wav)
+                else:
+                    cut(src, c["start_s"], c["end_s"], wav)
                 res = assess(refs[c["song"]], wav, rubric, tr).model_dump()
                 if res["status"] != "completed" or not res["notes"]:
                     row["reason"] = res.get("error_code") or res["status"]

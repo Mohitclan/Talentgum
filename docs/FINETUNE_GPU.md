@@ -34,6 +34,15 @@ expect a small gain on Zoom-quality audio at best. Real gains need clips a teach
 It writes `data/finetune_talentgum_v2/` and prints the `tar` command for packing it. Validation students
 are the same 7 as the first run.
 
+**Faster, on the GPU machine:** the first run's clips are already cut there (`data/finetune_talentgum/`), so
+they can be relabelled in place, with no sheets, class recordings or copying (copy the 6 song files first):
+
+```bash
+.venv/bin/python scripts/finetune_from_sheets.py --from-clips data/finetune_talentgum \
+  --songs ~/songs --out data/finetune_talentgum_v2
+OUT=runs/talentgum_v2 scripts/run_finetune_gpu.sh
+```
+
 ## Why the data is not in this repo
 
 The repository is public. The training set holds children's recordings, notes derived from them and
