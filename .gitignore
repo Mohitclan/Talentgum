@@ -38,7 +38,7 @@ frontend/node_modules/
 ras/service/app/
 
 # fine-tuning: student audio, MIDI labels and run outputs stay off GitHub (copied to the GPU machine directly)
-data/finetune_talentgum/
+data/finetune_talentgum*/
 data/finetune_build.log
 runs/
 *.tar

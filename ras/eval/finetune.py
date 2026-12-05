@@ -85,16 +85,65 @@ def prepare(items: list[dict], out_dir: Path, transcriber, rubric) -> dict:
     return summary
 
 
+PICKLES = (("train", "train.pickle"), ("validation", "val.pickle"), ("synth_validation", "val_synth.pickle"))
+
+
 def build_pickles(out_dir: Path) -> None:
-    """Transkun's dataset pickles (createDatasetMaestroCSV) from the metadata CSV."""
+    """Transkun's dataset pickles (createDatasetMaestroCSV) from the metadata CSV.
+
+    `val_synth.pickle` is written only when the CSV has `synth_validation` rows (add_synthetic).
+    """
     import pickle
 
     from transkun import Data
 
     dataset = Data.createDatasetMaestroCSV(str(out_dir), str(out_dir / "metadata.csv"), extendSustainPedal=True)
-    for split, fname in (("train", "train.pickle"), ("validation", "val.pickle")):
-        with open(out_dir / fname, "wb") as f:
-            pickle.dump([e for e in dataset if e["split"] == split], f, pickle.HIGHEST_PROTOCOL)
+    for split, fname in PICKLES:
+        part = [e for e in dataset if e["split"] == split]
+        if part or split != "synth_validation":
+            with open(out_dir / fname, "wb") as f:
+                pickle.dump(part, f, pickle.HIGHEST_PROTOCOL)
+
+
+def add_synthetic(out_dir: Path, n: int, seed: int, split: str) -> list[dict]:
+    """`n` synthetic performances (`ras synth`: both hands, planted wrong, missing and extra notes, phone/room
+    degradations, AAC) with their exact played notes as labels, as metadata rows for `split`.
+
+    In the training split they keep the model transcribing every note it hears (the first fine-tune, labelled
+    with score notes only, learned to drop notes). In `synth_validation` they check it still does.
+    Use a seed other than the benchmark's (`ras synth` default 0), so the final test stays unseen.
+    """
+    import shutil
+
+    import pretty_midi
+    import soundfile as sf
+
+    from ras.core.audio.decode import decode_audio
+    from ras.synth.dataset import generate_dataset
+
+    out_dir = Path(out_dir)
+    raw = out_dir / f"_synth_raw_{split}"
+    manifest = json.loads(generate_dataset(raw, n=n, seed=seed, fmt="m4a").read_text())
+    (out_dir / "audio").mkdir(parents=True, exist_ok=True)
+    (out_dir / "midi").mkdir(parents=True, exist_ok=True)
+    rows = []
+    for rec in manifest["recordings"]:
+        name = f"synth_{split}_{seed}_{rec['id']}"
+        audio = decode_audio(raw / rec["audio"], SR)
+        sf.write(out_dir / "audio" / f"{name}.wav", audio, SR, subtype="PCM_16")
+        truth = json.loads((raw / rec["truth"]).read_text())
+        pm = pretty_midi.PrettyMIDI()
+        inst = pretty_midi.Instrument(program=0)
+        for t in truth["notes"]:
+            if t["offset"] - t["onset"] >= 0.03:
+                inst.notes.append(pretty_midi.Note(int(t["velocity"]), int(t["pitch"]), t["onset"], t["offset"]))
+        pm.instruments.append(inst)
+        pm.write(str(out_dir / "midi" / f"{name}.mid"))
+        rows.append({"canonical_composer": "synthetic", "canonical_title": rec["song_id"], "split": split,
+                     "year": 2026, "midi_filename": f"midi/{name}.mid", "audio_filename": f"audio/{name}.wav",
+                     "duration": round(len(audio) / SR, 2)})
+    shutil.rmtree(raw)
+    return rows
 
 
 def init_checkpoint(out_path: Path, n_iter: int = 20000, max_lr: float = 2e-5) -> Path:
