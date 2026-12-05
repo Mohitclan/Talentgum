@@ -90,12 +90,16 @@ the reason. Details: [docs/CRITERIA.md](docs/CRITERIA.md).
 ```bash
 .venv/bin/ras segment classes/ --songs songs/ --out data/classes   # classes/<student>/<class>.m4a; songs/<song_id>.mxl
 .venv/bin/ras segment-eval data/classes/<student_id>/<class>.json labels.json
+.venv/bin/ras find-songs classes/ --songs songs/ --out found.csv    # CPU-only: where each song is played in full
+.venv/bin/ras segment classes/ --songs songs/ --prefilter           # transcribe only those stretches
 ```
 
 TalentGum's recordings are 40-60 minute online classes. `ras segment` transcribes each class in pieces,
 finds where someone plays, names which of the songs it is, splits repeated or abandoned attempts, and writes
 a JSON annotation plus one audio clip per attempt (each short enough for the assessment). Clips it is not
 sure of are marked `needs_review`. Student folder names are replaced by hashed ids unless `--keep-names`.
+`ras find-songs` matches the songs' sound instead (chroma and DTW, every key, CPU only): a quick index of full
+plays, and with `ras segment --prefilter` it limits transcription to about a fifth of each class.
 Plan, method and open items: [docs/CLASS_RECORDINGS.md](docs/CLASS_RECORDINGS.md).
 
 ## Run the service (Phase 2)

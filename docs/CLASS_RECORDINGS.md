@@ -45,9 +45,45 @@ least half of its notes are matched in the aligned stretch.
 - **Piano-or-speech detector first** (a pre-trained audio tagger such as PANNs or YAMNet; check each
   licence before use). Skips the talking so only the piano parts are transcribed. Worth it only if GPU
   time turns out to be a problem.
-- **Match against the song's sound** (render each MXL to audio, then match with chroma features and
-  subsequence DTW). It does not depend on transcription errors. Now planned as the first stage, with Transkun
-  only on the parts it finds: [TRANSCRIPTION_PLAN.md](TRANSCRIPTION_PLAN.md).
+- **Match against the song's sound**: built, see "Fast first pass" below. The plan to make it the first
+  stage, with Transkun only on the parts it finds, is in [TRANSCRIPTION_PLAN.md](TRANSCRIPTION_PLAN.md).
+
+### Fast first pass: matching the songs' sound (`ras/segment/chroma.py`)
+
+A handover note (*Finding Full-Song Performances in Piano Class Recordings*) proposed finding full plays without
+transcription. We built it as a first pass in front of the note-based search above.
+
+| Step | What happens |
+|---|---|
+| 1. Chroma | The class audio (22,050 Hz) becomes 12 numbers about 5 times a second: how strongly each pitch class (C, C#, ... B) sounds. Quiet frames become flat. The score becomes the same, with a little of each note's 3rd and 5th harmonics added, as a real keyboard sounds them. |
+| 2. Align the whole song | Subsequence DTW lines the whole song up against every stretch of the class, allowing half to double speed. Each local minimum of the end cost is a candidate; the song can be found several times in one class. |
+| 3. Every key | Each song is also tried in the other 11 keys. Chroma ignores the octave, so an octave-up play matches anyway. |
+| 4. Judge | A full play needs: average cost <= 0.30, worst quarter of the song <= 0.45 (rejects plays that stop halfway), played length 0.6-2.5 x the score, and an end cost at least 0.08 below what a typical stretch of the same class scores against that song (rejects room noise). Plays up to 0.40 are kept as near misses to check. Where two songs claim the same stretch, the better one keeps it and names the other as `rival`. |
+
+Two ways to use it:
+
+- `ras find-songs classes/ --songs songs/ --out found.csv [--cut clips/] [--workers 8]`: CPU only, no
+  transcription. One CSV row per full play or near miss (start/end, song, key shift, costs). The sound
+  features are cached, so a rerun with other thresholds takes seconds.
+- `ras segment ... --prefilter`: runs the sound match first and transcribes only the found stretches (each
+  padded by 3 s), then the note-based search decides. The annotation gets a `first_pass` block with the plays
+  and windows. An attempt abandoned early is not looked for in this mode.
+
+**First test on real classes** (3 classes of 45-53 min, 12 Nov 2026):
+
+| | |
+|---|---|
+| Time | 1 min 50 s wall-clock for all 3 classes on this Intel laptop (3 workers): about 95 s of CPU per class |
+| Known plays (4) | All 4 found: 2 as full plays (cost 0.15, 0.17), 2 as near misses: a Jingle Bells played **in G instead of C** (found only because of the key search; it also stops halfway, so it is rightly not "full") and one played to a different arrangement than our MIDI |
+| Full plays | 10 in total. Checked against the earlier Basic Pitch transcript of the same classes: 7 agree, 2 are close (Ode to Joy matched 59 %; Mary vs Twinkle undecided), 1 not confirmed |
+| Near misses | 46. Most are other C-major songs that look alike in chroma (true plays score 0.11-0.22, look-alikes 0.30-0.40) |
+| To transcribe | 13-17 % of each class instead of all of it (9.2, 5.7 and 2.0 of 52.8, 44.9 and 47.6 min) |
+| `ras segment --prefilter` with Transkun on CPU | 17 min for all 3 classes (9.2, 5.3 and 2.3 min), against roughly 25 min per class when the whole class is transcribed. 26 clips; all 4 known plays among them (Mary 3:45 and the Jingle Bells in G confirmed automatically) |
+| What it gives up | Compared with the earlier whole-class Basic Pitch run on class 3, 3 of its 6 clips were not found: one abandoned attempt (by design) and two plays the note search itself had only marked "to check" |
+
+So it is not precise enough to label clips on its own (the five songs share notes and key), but as a first
+pass it kept every known play and cuts the transcription time about five-fold. The thresholds were set on
+these 3 classes and must be checked on teacher-labelled ones.
 
 ## Output
 
@@ -91,6 +127,9 @@ ras segment classes/ --songs songs/ --out data/classes
 - A saved transcript is reused on a second run (`--no-reuse` to redo it). `--chunk-s` sets the piece length
   (default 10 minutes, overlapping by 10 s, joined in the middle of the overlap).
 - `ras segment-eval annotation.json labels.json` scores one class against a teacher's labels.
+- `--prefilter` transcribes only where the sound match finds a song (see "Fast first pass").
+- `ras find-songs classes/ --songs songs/ --out found.csv` is the CPU-only index of full plays, without
+  transcription.
 
 ## Teacher check
 

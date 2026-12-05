@@ -111,6 +111,37 @@ def normalise_level(x: np.ndarray, target_peak: float = 0.9) -> np.ndarray:
     return (x * gain).astype(np.float32)
 
 
+def find_dropouts(x: np.ndarray, sr: int, below_db: float = 45.0, max_abs_db: float = -50.0,
+                  min_s: float = 0.25, frame_s: float = 0.05) -> list[tuple[float, float]]:
+    """Stretches where the sound was cut out, as (start_s, end_s) in the time of `x`.
+
+    Video calls (Zoom's noise suppression) mute the line between and under quiet notes: the level drops to
+    near digital silence, far below a real room's quiet. A frame counts when it is `below_db` under the
+    recording's playing level (90th percentile of frame levels) and under `max_abs_db` dBFS; runs of
+    at least `min_s` are returned. Measured on TalentGum class clips (Dec 2026): Zoom gaps sit 45-60 dB
+    under the playing, a quiet room 25-40 dB.
+    """
+    hop = max(int(frame_s * sr), 1)
+    n = len(x) // hop
+    if n == 0:
+        return []
+    db = 20 * np.log10(np.sqrt(np.mean(np.asarray(x[: n * hop], dtype=np.float64).reshape(n, hop) ** 2,
+                                       axis=1)) + 1e-10)
+    low = (db < np.percentile(db, 90) - below_db) & (db < max_abs_db)
+    out, i = [], 0
+    while i < n:
+        if not low[i]:
+            i += 1
+            continue
+        j = i
+        while j < n and low[j]:
+            j += 1
+        if (j - i) * hop / sr >= min_s:
+            out.append((i * hop / sr, j * hop / sr))
+        i = j
+    return out
+
+
 def crop_from_start(x: np.ndarray, sr: int, start_s: float | None, margin_s: float = 1.0):
     """Drop audio before (start_s - margin). Returns (cropped, offset_s)."""
     if start_s is None or start_s <= margin_s:

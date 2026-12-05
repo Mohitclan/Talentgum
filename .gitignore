@@ -36,3 +36,14 @@ models/*
 # frontend (frontend/): dependencies and the build, which RAS serves at /app/
 frontend/node_modules/
 ras/service/app/
+
+# fine-tuning: student audio, MIDI labels and run outputs stay off GitHub (copied to the GPU machine directly)
+data/finetune_talentgum*/
+data/finetune_build.log
+runs/
+*.tar
+
+# comparison outputs: spreadsheets and data name students and teachers (scripts/compare writes outside the repo)
+*.xlsx
+*.xls
+student_names.json

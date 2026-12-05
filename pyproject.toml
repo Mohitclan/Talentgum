@@ -28,6 +28,8 @@ aws = ["boto3", "psycopg[binary]>=3.1"]
 # hFT-Transformer and the dynamics model only need torch/torchaudio from the transkun extra
 models = ["piano_transcription_inference==0.0.6", "torchlibrosa==0.1.0"]
 dev = ["pytest", "ruff"]
+# fine-tuning Transkun (scripts/finetune_from_sheets.py, scripts/train_transkun.py); audiomentations 0.35 keeps numpy<2
+finetune = ["openpyxl", "torch_optimizer", "audiomentations==0.35.0"]
 
 [project.scripts]
 ras = "ras.tools.cli:app"
