@@ -8,7 +8,30 @@ fell from 0.970 to 0.479 and extra-note recall from 0.82 to 0.01: the model had 
 fewer notes. Cause: its labels held only the right-hand score notes, so every other note (left hand, teacher,
 the student's extra notes) was taught as silence, and missing notes were added where nobody played.
 
-**Second run (v2): code ready, not run yet.** Changes:
+**Second run (v2, 5 Dec 2026): passed. Not switched on in production yet.** 6,000 steps on the T4 (~5 h);
+best step 4000. Every validation passed the forgetting check.
+
+| | Released | First run | v2 |
+|---|---|---|---|
+| Class-clip validation onset F1 | 0.936 | 0.882* | **0.971** |
+| Synthetic songs (benchmark, seed 0): onset F1 | 0.970 | 0.479 | **0.997** |
+| onset recall | 0.964 | 0.326 | **0.996** |
+| mistake detection F1 | 0.811 | 0.101 | **0.921** |
+| extra-note recall / precision | 0.82 / 0.57 | 0.01 / 0.01 | **0.82 / 0.90** |
+| missing-note precision | 0.67 | 0.06 | **0.95** |
+| clips flagged for review | 2.5% | 97.5% | **0%** |
+
+\* first run against its own (score-only) labels, not comparable.
+
+On the 10 teacher-rated class clips (average of 4 teachers, 1-5 scale, beginner rubric v2), the average gap
+from the teachers is 0.38 for v2 and 0.40 for the released model (one teacher vs the others: 0.46). Whole-number
+ratings match on 9 of 10 clips; on the tenth v2 marks two notes the released model called missed as uncertain,
+matching the teachers. So on these real Zoom clips v2 is at least as good, not clearly better: they are easy
+clips the released model already heard well, and the synthetic songs in training share the benchmark's piano
+sound, which flatters the synthetic numbers. Rubric v2 was tuned on the same 10 clips (in-sample).
+Scripts: `scripts/compare/` (data folder `$TALENTGUM_COMPARE_DIR`, outside the repo).
+
+v2 changes:
 - labels are every note the released model heard (both hands, extra notes), with its own timing; the score
   only decides which clips are trusted, and adds no notes;
 - ~100 synthetic songs with exact labels (planted wrong, missing and extra notes) are mixed into training;

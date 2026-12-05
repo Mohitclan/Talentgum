@@ -42,3 +42,8 @@ data/finetune_talentgum*/
 data/finetune_build.log
 runs/
 *.tar
+
+# comparison outputs: spreadsheets and data name students and teachers (scripts/compare writes outside the repo)
+*.xlsx
+*.xls
+student_names.json
