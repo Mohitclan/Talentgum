@@ -33,7 +33,8 @@ import torch
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("dataset", type=Path, help="Folder with train.pickle / val.pickle (scripts/finetune_from_sheets.py)")
+    ap.add_argument("dataset", type=Path,
+                    help="Folder with train.pickle / val.pickle (scripts/finetune_from_sheets.py)")
     ap.add_argument("--out", type=Path, default=Path("runs/talentgum"))
     ap.add_argument("--n-iter", type=int, default=6000)
     ap.add_argument("--max-lr", type=float, default=1e-5)
