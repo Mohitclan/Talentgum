@@ -79,6 +79,9 @@ class Analysis:
     pedal_events: int = 0
     pedal_down_share: float | None = None  # share of the performance time with the sustain pedal down
     n_unconfirmed_extra: int = 0  # extra notes a second transcriber did not hear: not held against the student
+    n_paired_late: int = 0  # a "missing" note played late, in order (e.g. after a pause): counted as played
+    n_before_start: int = 0  # notes before the song began (warming up, the teacher's demo): not counted
+    n_in_dropouts: int = 0  # missing notes where the recording's sound was cut out: not held against the student
     extras: dict = field(default_factory=dict)  # expression, chord, order and rhythm measures (ras.core.expression)
     beat_to_sec: object = None  # score beat -> performance seconds (the timing map); not serialised
 
@@ -117,6 +120,94 @@ class Analysis:
                 self.n_extra -= 1
                 self.n_unconfirmed_extra += 1
 
+    # --- counting the way teachers do (rubric option teacher_style_counting) ---------------------------
+    _PLAYED = ("correct", "wrong_pitch", "wrong_octave")
+
+    def _played_times(self) -> list[tuple[int, float]]:
+        return sorted((r.ref_index, r.perf_onset_s) for r in self.results
+                      if r.status in self._PLAYED and r.ref_index is not None and r.perf_onset_s is not None)
+
+    def pair_late_notes(self, octave_ok: bool = False, edge_s: float = 3.0) -> int:
+        """A missing score note and an extra note of the same pitch, played between the score note's played
+        neighbours, are one note played late (typically after a pause the timing map did not expect)."""
+        played = self._played_times()
+        extras = [r for r in self.results if r.status == "extra" and r.perf_onset_s is not None
+                  and r.perf_pitch is not None]
+        n = 0
+        for m in sorted((r for r in self.results if r.status == "missing" and r.ref_pitch is not None),
+                        key=lambda r: r.ref_index):
+            prev = [t for i, t in played if i < m.ref_index]
+            nxt = [t for i, t in played if i > m.ref_index]
+            if not prev and not nxt:
+                continue
+            lo = prev[-1] if prev else nxt[0] - edge_s
+            hi = nxt[0] if nxt else prev[-1] + edge_s
+            same = (lambda p: p % 12 == m.ref_pitch % 12) if octave_ok else (lambda p: p == m.ref_pitch)
+            cands = [e for e in extras if same(e.perf_pitch) and lo < e.perf_onset_s < hi]
+            if not cands:
+                continue
+            target = m.expected_onset_s if m.expected_onset_s is not None else lo
+            e = min(cands, key=lambda c: abs(c.perf_onset_s - target))
+            m.status, m.perf_index, m.perf_pitch, m.perf_onset_s = "correct", e.perf_index, e.perf_pitch, e.perf_onset_s
+            extras.remove(e)
+            self.results.remove(e)
+            played = sorted(played + [(m.ref_index, e.perf_onset_s)])
+            self.n_missing -= 1
+            self.n_extra -= 1
+            self.n_correct += 1
+            n += 1
+        self.n_paired_late += n
+        return n
+
+    def ignore_before_start(self, gap_s: float) -> int:
+        """Extra notes before the first played score note, separated from the song by a silence of at least
+        `gap_s`, were played before the song began: not counted."""
+        played = [t for _, t in self._played_times()]
+        if not played:
+            return 0
+        first = min(played)
+        early = sorted((r for r in self.results if r.status == "extra" and r.perf_onset_s is not None
+                        and r.perf_onset_s < first), key=lambda r: -r.perf_onset_s)
+        edge = first  # notes chained to the song without a long gap may be a real wrong first note
+        for r in early:
+            if edge - r.perf_onset_s >= gap_s:
+                break
+            edge = r.perf_onset_s
+        n = 0
+        for r in early:
+            if r.perf_onset_s < edge:
+                r.status = "before_start"
+                n += 1
+        self.n_extra -= n
+        self.n_before_start += n
+        return n
+
+    def restart_repeats(self, gap_s: float = 1.0) -> int:
+        """An extra note with the same pitch as the note played next to it across a silence of at least
+        `gap_s`: the student stopped and struck the note again to carry on. Teachers treat it as a
+        hesitation, not a wrong note; it is counted as replayed."""
+        sounded = sorted((r for r in self.results if r.perf_onset_s is not None and r.perf_pitch is not None
+                          and r.status in self._PLAYED + ("extra", "replayed")), key=lambda r: r.perf_onset_s)
+        n = 0
+        for i, r in enumerate(sounded):
+            if r.status != "extra":
+                continue
+            for j in (i - 1, i + 1):
+                if 0 <= j < len(sounded) and sounded[j].perf_pitch == r.perf_pitch \
+                        and abs(sounded[j].perf_onset_s - r.perf_onset_s) >= gap_s:
+                    r.status = "replayed"
+                    n += 1
+                    break
+        self.n_extra -= n
+        self.n_replayed += n
+        return n
+
+    def missing_in_dropouts(self, dropouts: list[tuple[float, float]], margin_s: float = 0.15) -> list[int]:
+        """Indices of missing notes expected inside a stretch where the recording's sound was cut out."""
+        return [i for i, r in enumerate(self.results)
+                if r.status == "missing" and r.expected_onset_s is not None
+                and any(a - margin_s <= r.expected_onset_s <= b + margin_s for a, b in dropouts)]
+
     @property
     def coverage(self) -> float:
         return (self.n_correct + self.n_wrong_pitch + self.n_wrong_octave) / max(self.n_ref, 1)
@@ -131,7 +222,8 @@ class Analysis:
     _SNAPSHOT = ("n_ref", "n_perf", "n_correct", "n_wrong_pitch", "n_wrong_octave", "n_missing", "n_extra",
                  "n_optional_played", "chords_total", "chords_correct", "ref_bpm", "mean_bpm", "tempo_cv", "pauses",
                  "velocity_std", "velocity_range", "velocity_flat", "n_uncertain", "n_replayed", "restarts",
-                 "pedal_supported", "pedal_events", "pedal_down_share", "n_unconfirmed_extra", "extras")
+                 "pedal_supported", "pedal_events", "pedal_down_share", "n_unconfirmed_extra", "extras",
+                 "n_paired_late", "n_before_start", "n_in_dropouts")
 
     def scoring_inputs(self) -> dict:
         """Everything the rubric engine reads, so results can be re-scored later without the audio."""
@@ -157,6 +249,9 @@ class Analysis:
             "uncertain": self.n_uncertain,
             "extra": self.n_extra,
             "unconfirmed_extra": self.n_unconfirmed_extra,
+            "paired_late": self.n_paired_late,
+            "before_start": self.n_before_start,
+            "missing_in_dropouts": self.n_in_dropouts,
             "chords_total": self.chords_total,
             "chords_correct": self.chords_correct,
             "mean_bpm": self.mean_bpm,

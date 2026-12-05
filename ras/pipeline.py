@@ -20,6 +20,7 @@ from ras.core.audio.decode import (
     assess_quality,
     crop_from_start,
     decode_audio,
+    find_dropouts,
     normalise_level,
 )
 from ras.core.confidence import estimate_confidence
@@ -314,6 +315,22 @@ def assess(
         n_oct = analysis.accept_octave_slips()
         if n_oct:
             res.warnings.append(f"{n_oct}_octave_slips_not_counted_at_this_level")
+    dropouts_s = None
+    if rubric.options.teacher_style_counting:
+        octave_ok = rubric.options.octave_errors == "ignore"
+        steps = ((analysis.pair_late_notes(octave_ok=octave_ok), "missing_notes_played_late_counted_as_played"),
+                 (analysis.ignore_before_start(rubric.options.pause_threshold_s), "notes_before_the_song_not_counted"),
+                 (analysis.restart_repeats(), "notes_struck_again_after_a_pause_not_counted_as_extra"))
+        for n_, what in steps:
+            if n_:
+                res.warnings.append(f"{n_}_{what}")
+        dropouts = [(a_ + offset, b_ + offset) for a_, b_ in find_dropouts(audio, cfg.sr)]
+        dropouts_s = [[round(a_, 2), round(b_, 2)] for a_, b_ in dropouts]
+        in_gap = analysis.missing_in_dropouts(dropouts)
+        if in_gap:
+            analysis.mark_uncertain(in_gap)
+            analysis.n_in_dropouts += len(in_gap)
+            res.warnings.append(f"{len(in_gap)}_missing_notes_where_the_sound_was_cut_out_marked_uncertain")
     mark("align_and_analyse", t0)
 
     t0 = time.perf_counter()
@@ -352,6 +369,8 @@ def assess(
     res.summary = _py(analysis.summary())
     res.summary["second_opinion"] = analysis.extras.get("second_opinion", [])
     res.summary["reference_fit_pct"] = round(100.0 * fit, 1)
+    if dropouts_s is not None:
+        res.summary["sound_cut_out_s"] = dropouts_s
     if melody is not None:
         res.summary["melody"] = melody.to_dict()
     res.scoring = _py(scoring.to_dict())

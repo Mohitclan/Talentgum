@@ -86,3 +86,24 @@ def test_tempo_targets_120_or_the_score_and_never_scores_zero(two_hand_song, tmp
         notes, audio = _play(ref, tmp_path, spb=spb)
         tempo = assess(ref, audio, rubric, GroundTruthTranscriber(notes)).scoring["criteria"]["tempo"]
         assert tempo["metric"] == "tempo_deviation_pct" and tempo["score"] == pytest.approx(expect, abs=1)
+
+
+def test_beginner_v2_tempo_is_steadiness_not_speed(two_hand_song, tmp_path):
+    """v2 scores tempo as the teachers do: steady at any speed scores high, uneven scores low."""
+    ref = load_reference(two_hand_song)
+    rubric = load_rubric(RUBRICS / "talentgum_beginner_v2.json")
+
+    def tempo_score(notes, name):
+        audio = write_audio(render_notes(notes), tmp_path / name)
+        t = assess(ref, audio, rubric, GroundTruthTranscriber(notes)).scoring["criteria"]["tempo"]
+        assert t["metric"] == "onset_within_ms_pct"
+        return t["score"]
+
+    for spb in (0.5, 1.5):  # steady at 120 bpm and at 40 bpm: the speed does not matter
+        notes, _ = _play(ref, tmp_path, spb=spb)
+        assert tempo_score(notes, f"steady_{spb}.wav") >= 90
+
+    steady, _ = _play(ref, tmp_path)
+    uneven = [PerfNote(n.pitch, n.onset + (0.3 if i % 2 else 0.0), n.offset + (0.3 if i % 2 else 0.0), n.velocity)
+              for i, n in enumerate(steady)]  # every other note 300 ms late
+    assert tempo_score(uneven, "uneven.wav") <= 60

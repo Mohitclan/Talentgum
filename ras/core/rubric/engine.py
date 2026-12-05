@@ -93,6 +93,10 @@ class RubricOptions(BaseModel):
     # advanced students may play both hands and are)
     hands: Literal["both", "right", "left"] = "both"  # which hand's notes of the score are expected
     octave_errors: Literal["count", "ignore"] = "count"  # "ignore": a right note in another octave is correct
+    # count notes the way TalentGum's teachers do (beginner v2, Dec 2026): a missing note played late in order is
+    # played; notes before the song are not extras; a note struck again after a pause is not an extra; a
+    # missing note where a video call muted the sound is uncertain, not missing
+    teacher_style_counting: bool = False
 
 
 class Rubric(BaseModel):
